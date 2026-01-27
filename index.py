@@ -334,6 +334,14 @@ def index():
         output=output
     )
 
+@app.route('/api/version')
+def api_version():
+    return {
+        "version": "1.2.1",
+        "system": "SafeExec-OSS",
+        "status": "OK"
+    }
+
 @app.route("/envinfo")
 def envinfo():
     if not check_auth():
