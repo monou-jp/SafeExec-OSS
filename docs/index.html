@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafeExec - 安全なリモートコマンド実行ツール</title>
+    <!-- Bootstrap 5 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Bootstrap Icons -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&family=Roboto+Mono&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto+Sans+JP', sans-serif;
+            line-height: 1.6;
+            color: #333;
+            background-color: #f8f9fa;
+        }
+        .hero {
+            background: linear-gradient(135deg, #0d6efd 0%, #003d99 100%);
+            color: white;
+            padding: 100px 0;
+            margin-bottom: 50px;
+        }
+        .section-title {
+            position: relative;
+            padding-bottom: 15px;
+            margin-bottom: 30px;
+            font-weight: 700;
+        }
+        .section-title::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            bottom: 0;
+            width: 50px;
+            height: 3px;
+            background-color: #0d6efd;
+        }
+        .feature-icon {
+            font-size: 2.5rem;
+            color: #0d6efd;
+            margin-bottom: 20px;
+        }
+        .card {
+            border: none;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.05);
+            transition: transform 0.3s ease;
+            height: 100%;
+        }
+        .card:hover {
+            transform: translateY(-5px);
+        }
+        pre {
+            background-color: #212529;
+            color: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            font-family: 'Roboto Mono', monospace;
+        }
+        .screenshot-placeholder {
+            background-color: #e9ecef;
+            border: 2px dashed #dee2e6;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 300px;
+            color: #6c757d;
+            margin-bottom: 30px;
+        }
+        .footer {
+            background-color: #212529;
+            color: #adb5bd;
+            padding: 50px 0;
+            margin-top: 80px;
+        }
+        .footer a {
+            color: #fff;
+            text-decoration: none;
+        }
+        .footer a:hover {
+            text-decoration: underline;
+        }
+        .cta-box {
+            background-color: #fff;
+            border-left: 5px solid #0d6efd;
+            padding: 30px;
+            margin-top: 50px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.05);
+        }
+        .navbar-brand {
+            font-weight: 700;
+        }
+    </style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark sticky-top">
+    <div class="container">
+        <a class="navbar-brand" href="#"><i class="bi bi-shield-lock-fill me-2"></i>SafeExec</a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="navbarNav">
+            <ul class="navbar-nav ms-auto">
+                <li class="nav-item"><a class="nav-link" href="#about">概要</a></li>
+                <li class="nav-item"><a class="nav-link" href="#features">特徴</a></li>
+                <li class="nav-item"><a class="nav-link" href="#usage">使い方</a></li>
+                <li class="nav-item"><a class="nav-link" href="#license">ライセンス</a></li>
+                <li class="nav-item"><a class="nav-link" href="https://monou.jp/contact">お問い合わせ</a></li>
+            </ul>
+        </div>
+    </div>
+</nav>
+
+<header class="hero text-center">
+    <div class="container">
+        <h1 class="display-4 fw-bold mb-3">SafeExec</h1>
+        <p class="lead mb-4">Webブラウザ経由で、特定のコマンドのみを安全かつ簡単に実行。管理者のための軽量実行ツール。</p>
+        <div class="d-grid gap-2 d-sm-flex justify-content-sm-center">
+            <a href="https://github.com/monou-jp/SafeExec-OSS" class="btn btn-light btn-lg px-4 gap-3"><i class="bi bi-github me-2"></i>GitHubで見る</a>
+            <a href="https://safeexec.monou.jp/" class="btn btn-outline-light btn-lg px-4">デモページ</a>
+        </div>
+    </div>
+</header>
+
+<div class="container">
+    <section id="about" class="mb-5">
+        <div class="row align-items-center">
+            <div class="col-lg-6">
+                <h2 class="section-title">SafeExecとは？</h2>
+                <p>SafeExecは、サーバー上の特定のコマンドをWebブラウザから実行するための、セキュリティとシンプルさを両立させたツールです。SSHアクセスを制限したい、あるいは特定の操作（サービスの再起動、ログの確認、バックアップの実行など）を非エンジニアでも安全に行えるようにしたいといった場面で威力を発揮します。</p>
+                <p>Python 3.xとBottleフレームワークを使用した超軽量設計により、セットアップは数分で完了します。また、CGIモードにも対応しているため、既存のApacheやNginx環境への導入も容易です。</p>
+            </div>
+            <div class="col-lg-6">
+                <div class="screenshot-placeholder">
+                    <div class="text-center">
+                        <img src="asset/img/ss_dashboard.png" alt="メイン画面のスクリーンショット" class="img-fluid">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section id="features" class="mb-5">
+        <h2 class="section-title text-center mx-auto" style="max-width: fit-content;">主な特徴</h2>
+        <div class="row g-4 mt-2">
+            <div class="col-md-4">
+                <div class="card p-4 text-center">
+                    <div class="feature-icon"><i class="bi bi-shield-check"></i></div>
+                    <h4>ホワイトリスト制御</h4>
+                    <p>実行可能なコマンドは `config.json` で明示的に許可したものだけに制限されます。任意のコマンド実行を許さない設計です。</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-4 text-center">
+                    <div class="feature-icon"><i class="bi bi-info-square"></i></div>
+                    <h4>環境情報の可視化</h4>
+                    <p>OS情報、ディスク使用量、メモリ使用量、ネットワーク状態など、サーバーの稼働状況を一目で把握できる診断機能を搭載。</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-4 text-center">
+                    <div class="feature-icon"><i class="bi bi-phone"></i></div>
+                    <h4>レスポンシブUI</h4>
+                    <p>Bootstrap 5を採用し、PCはもちろんスマートフォンやタブレットからも快適に操作可能なモダンなインターフェースを提供。</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-4 text-center">
+                    <div class="feature-icon"><i class="bi bi-file-earmark-text"></i></div>
+                    <h4>堅牢なロギング</h4>
+                    <p>実行履歴はファイルに記録。ファイル書き込みに失敗した場合でも、システム全体の動作が停止しないエラー耐性の高い設計です。</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-4 text-center">
+                    <div class="feature-icon"><i class="bi bi-gear-wide-connected"></i></div>
+                    <h4>柔軟な導入形式</h4>
+                    <p>内蔵サーバーによるスタンドアロン実行と、Apache等のWebサーバー上でのCGI実行の両方に対応しています。</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-4 text-center">
+                    <div class="feature-icon"><i class="bi bi-clipboard-check"></i></div>
+                    <h4>使い勝手の追求</h4>
+                    <p>コマンド実行結果のワンクリックコピー、実行中のプログレス表示、UTF-8以外の出力文字化け対策など、現場のニーズに応える機能を凝縮。</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section id="usage" class="mb-5">
+        <h2 class="section-title">導入・使い方</h2>
+        
+        <h4 class="mt-4"><i class="bi bi-1-circle me-2"></i>インストール</h4>
+        <p>Python 3.7以降が必要です。必要なパッケージをインストールします。</p>
+        <pre>pip install bottle jinja2</pre>
+
+        <h4 class="mt-4"><i class="bi bi-2-circle me-2"></i>設定 (config.json)</h4>
+        <p>プロジェクトルートの `config.json` を編集して、パスワードや許可するコマンドを定義します。</p>
+        <pre>{
+  "PASSWORD": "your-secure-password",
+  "ALLOWED_COMMANDS": {
+    "システム更新": "sudo apt update",
+    "ディスク確認": "df -h",
+    "サービス再起動": "sudo systemctl restart nginx"
+  },
+  "CGI_MODE": false,
+  "LOG_FILE": "command_runner.log"
+}</pre>
+
+        <h4 class="mt-4"><i class="bi bi-3-circle me-2"></i>起動</h4>
+        <p>以下のコマンドを実行してサーバーを起動します。(CGIモードでの動作はREADMEを確認)</p>
+        <pre>python index.py</pre>
+        <p>ブラウザで <code>http://localhost:8082</code> にアクセスし、設定したパスワードでログインしてください。</p>
+
+        <div class="screenshot-placeholder mt-4">
+            <div class="text-center">
+                <img src="asset/img/ss_env.png" alt="環境情報画面のスクリーンショット" class="img-fluid">
+            </div>
+        </div>
+    </section>
+
+    <section id="license" class="mb-5">
+        <h2 class="section-title">ライセンスと権利</h2>
+        <p>SafeExecは、<strong>GNU Affero General Public License v3.0 (AGPL-3.0)</strong> の下で公開されています。オープンソースとして自由にご利用・改善いただけますが、ネットワーク経由でサービスを提供する場合もソースコードの公開義務が発生します。</p>
+        <div class="alert alert-info border-0 shadow-sm">
+            <i class="bi bi-info-circle-fill me-2"></i>
+            本プロジェクトの著作権は <strong><a href="https://monou.jp" target="_blank">門王 (monou.jp)</a></strong> に帰属します。
+        </div>
+    </section>
+
+    <section id="contact" class="mb-5">
+        <div class="cta-box">
+            <h3 class="fw-bold mb-3">商用ライセンス・カスタマイズのご依頼</h3>
+            <p>以下のようなご要望がございましたら、お気軽に <strong>門王</strong> までお問い合わせください。</p>
+            <ul>
+                <li>AGPL以外の商用ライセンス（ソースコード公開不要のライセンス）で購入したい</li>
+                <li>特定の業務に合わせて機能をカスタマイズしてほしい</li>
+                <li>既存システムへの組み込みや導入支援をお願いしたい</li>
+                <li>セキュリティ監査や独自の認証機能を追加したい</li>
+            </ul>
+            <div class="mt-4">
+                <a href="https://monou.jp" target="_blank" class="btn btn-primary btn-lg"><i class="bi bi-envelope-fill me-2"></i>門王 (monou.jp) へ連絡する</a>
+            </div>
+        </div>
+    </section>
+
+    <section class="mb-5">
+        <h2 class="section-title">開発者について</h2>
+        <div class="card p-4">
+            <div class="row align-items-center">
+                <div class="col-md-2 text-center mb-3 mb-md-0">
+                    <img src="https://monou.jp/asset/img/logo-small.png" alt="門王ロゴ" class="img-fluid rounded-circle" style="max-width: 80px;">
+                </div>
+                <div class="col-md-10">
+                    <h5 class="fw-bold">門王 (monou.jp)</h5>
+                    <p class="mb-0">
+                        「シンプルで使いやすい」をモットーに、小規模ツールからウェブアプリケーションまで幅広く開発を行っています。
+                        SafeExecの他にも、実用的で役立つツールを公開しています。ぜひホームページをチェックしてください。
+                    </p>
+                    <a href="https://monou.jp" target="_blank" class="mt-2 d-inline-block text-decoration-none">https://monou.jp <i class="bi bi-box-arrow-up-right ms-1"></i></a>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+<footer class="footer">
+    <div class="container text-center">
+        <div class="mb-4">
+            <a href="#" class="mx-3">トップ</a>
+            <a href="#about" class="mx-3">概要</a>
+            <a href="#features" class="mx-3">特徴</a>
+            <a href="https://monou.jp" target="_blank" class="mx-3">門王公式</a>
+        </div>
+        <p class="mb-0">SafeExec &copy; 2026 門王. All Rights Reserved.</p>
+        <small class="text-muted">Designed with <i class="bi bi-heart-fill text-danger"></i> using Bootstrap 5</small>
+    </div>
+</footer>
+
+<!-- Bootstrap 5 JS Bundle -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

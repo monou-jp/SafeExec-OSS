@@ -1,0 +1,11 @@
+{
+    "PASSWORD": "adminpass",
+    "ALLOWED_COMMANDS": {
+        "./index.cgi": "./index.cgi",
+        "ls -a": "ls -a",
+        "date": "date",
+        "uptime": "uptime"
+    },
+    "CGI_MODE": false,
+    "LOG_FILE": "command_runner.log"
+}
