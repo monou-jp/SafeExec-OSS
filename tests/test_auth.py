@@ -24,7 +24,8 @@ class AuthTest(AppTestCase):
     def test_login_page(self):
         res = self.request("/login")
         self.assertEqual(res.status_code, 200)
-        self.assertIn("<title>SafeExec - ログイン</title>", res.text)
+        self.assertIn("<title>ログイン - SafeExec</title>", res.text)
+        self.assertTrue(res.text.startswith("<!DOCTYPE html>"))
 
     def test_login_success_sets_hardened_cookie(self):
         res = self.login()

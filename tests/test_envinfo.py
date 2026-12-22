@@ -18,11 +18,16 @@ class EnvinfoTest(AppTestCase):
     def test_envinfo_page(self):
         res = self.request("/envinfo")
         self.assertEqual(res.status_code, 200)
-        self.assertIn("環境情報", res.text)
-        self.assertIn("システム情報", res.text)
-        # アコーディオンの ID に "." などが入らないこと (Node.js が開けない不具合の修正)
-        self.assertNotIn('id="collapseNode.js"', res.text)
-        self.assertIn('data-bs-target="#collapse1"', res.text)
+        for text in ("環境情報", "システム", "メモリ", "ディスク", "ランタイム", "Python", "pip 0.0"):
+            self.assertIn(text, res.text)
+        self.assertIn('aria-current="page"', res.text)
+
+    def test_missing_runtime_is_marked(self):
+        with mock.patch.object(index.shutil, "which", lambda name: None):
+            info = index.collect_envinfo(self.settings)
+        php = [r for r in info["runtimes"] if r["name"] == "PHP"][0]
+        self.assertFalse(php["installed"])
+        self.assertIsNone(php["packages"])
 
     def test_demo_mode_masks_user_info(self):
         self.settings.demo_mode = True
@@ -35,7 +40,7 @@ class EnvinfoTest(AppTestCase):
         self.settings.enable_envinfo = False
         res = self.request("/envinfo")
         self.assertEqual(res.status_code, 404)
-        self.assertNotIn("システム情報", res.text)
+        self.assertNotIn("ランタイム", res.text)
         self.assertNotIn('/envinfo"', self.request("/").text)
 
 

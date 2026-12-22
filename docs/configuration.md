@@ -90,7 +90,9 @@ Linux / macOS では `/bin/sh`、Windows では `cmd.exe` を通して実行さ�
     "command": ["/opt/scripts/backup.sh", "--full"],
     "description": "データベースとアップロードファイルをバックアップします（数分かかります）",
     "timeout": 600,
-    "cwd": "/opt/scripts"
+    "cwd": "/opt/scripts",
+    "group": "メンテナンス",
+    "confirm": "フルバックアップを開始します。数分かかります。実行しますか？"
 }
 ```
 
@@ -100,11 +102,14 @@ Linux / macOS では `/bin/sh`、Windows では `cmd.exe` を通して実行さ�
 | `description` | | コマンドを選んだときに画面に表示する説明 |
 | `timeout` | | このコマンドだけの制限時間（秒）。省略時は `COMMAND_TIMEOUT` |
 | `cwd` | | 作業ディレクトリ。相対パスは設定ファイルのディレクトリが基準 |
+| `group` | | グループ名。同じグループ名のコマンドは画面上でまとめて表示されます。グループのないコマンドは先頭に表示されます |
+| `confirm` | | `true` にすると、実行前に確認ダイアログを表示します。文字列を指定すると、その文章を確認メッセージとして表示します。再起動や削除など、取り消せない操作に付けてください |
 | `shell` | | シェルを経由するか。省略時は `command` が文字列なら `true`、配列なら `false`。文字列で `false` を指定すると、空白で区切ってシェルを経由せずに実行します |
 
 ### 注意
 
 - コマンドの標準出力と標準エラー出力はまとめて表示されます
+- 画面にはコマンドの表示名・説明に加えて、実際に実行されるコマンドラインも表示されます。パスワードなどの秘密情報をコマンドの引数に直接書かないでください
 - コマンドの標準入力は空です。パスワード入力などの対話を求めるコマンドは、すぐに終了するかタイムアウトします
 - コマンドは SafeExec を動かしているユーザーの権限で実行されます
 - `bash`、`python`、`sh -c` のように何でもできてしまうコマンドや、利用者が書き換えられるスクリプトを許可しないでください
@@ -118,10 +123,15 @@ Linux / macOS では `/bin/sh`、Windows では `cmd.exe` を通して実行さ�
     "ALLOWED_COMMANDS": {
         "稼働時間": "uptime",
         "ディスク使用量": ["df", "-h"],
-        "nginx の状態": ["systemctl", "status", "nginx", "--no-pager"],
+        "nginx の状態": {
+            "command": ["systemctl", "status", "nginx", "--no-pager"],
+            "group": "Web サーバー"
+        },
         "nginx を再起動": {
             "command": ["sudo", "systemctl", "restart", "nginx"],
             "description": "Web サーバーを再起動します。数秒間アクセスできなくなります",
+            "group": "Web サーバー",
+            "confirm": true,
             "timeout": 30
         }
     },

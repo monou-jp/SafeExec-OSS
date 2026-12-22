@@ -10,7 +10,7 @@
 | OS | Linux / macOS / Windows |
 | Python | 3.8 以上 |
 | 依存パッケージ | [Bottle](https://bottlepy.org/) 0.13 以上、[Jinja2](https://jinja.palletsprojects.com/) 3.0 以上 |
-| ブラウザ | 最近の Chrome / Edge / Firefox / Safari（画面の表示に jsDelivr CDN の Bootstrap を使うため、ブラウザからインターネットに接続できる必要があります） |
+| ブラウザ | 最近の Chrome / Edge / Firefox / Safari（画面に必要な CSS / JavaScript は本体に内蔵しているため、インターネットに接続できない環境でも使えます） |
 
 ## 1. ダウンロード
 
@@ -101,7 +101,10 @@ SafeExec v1.3.0 を起動しました: http://127.0.0.1:8082/ (Ctrl+C で終了)
 ```
 
 ブラウザで <http://127.0.0.1:8082/> を開き、手順 3 で決めたパスワードでログインします。
-コマンドを選んで「実行」を押すと、出力・終了コード・実行時間が表示されます。
+コマンド一覧の「実行」を押すと、画面右側（スマートフォンでは下側）に出力・終了コード・実行時間が表示されます。
+結果はページを移動しなくても履歴として残るので、複数のコマンドの結果を見比べられます。
+
+![コマンド実行画面](asset/img/ss_dashboard.png)
 
 待ち受けアドレスやポートは、設定ファイルの `HOST` / `PORT` か、起動時のオプションで変更できます。
 
@@ -133,7 +136,6 @@ python index.py --config /etc/safeexec/config.json
 | `設定エラー: 設定ファイル ... が見つかりません` | `config.json` を作成したか、`--config` のパスが正しいか |
 | `PASSWORD_HASH (推奨) または PASSWORD が設定されていません` | `PASSWORD_HASH` に `--hash-password` の出力を貼り付けたか |
 | ブラウザに「設定エラー」と表示される | `python index.py --check-config` を実行して理由を確認する |
-| 画面のデザインが崩れる | ブラウザから `cdn.jsdelivr.net` に接続できるか |
 | ログインできない・「一時的にログインを制限しています」 | パスワードを 5 回間違えると 15 分間ロックされます。待つか、`safeexec_lockout.json` を削除してください |
 | コマンドの出力が文字化けする | `OUTPUT_ENCODING` に `cp932` などを指定する（[設定リファレンス](configuration.md)） |
 | `Address already in use` / ポートが使えない | 別のポートを `--port` で指定する |

@@ -82,6 +82,32 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(obj.timeout, 5)
         self.assertEqual(obj.description, "d")
 
+    def test_group_and_confirm(self):
+        settings = make_settings(self.tmpdir, ALLOWED_COMMANDS={
+            "a": {"command": "x", "group": " G ", "confirm": True},
+            "b": {"command": "x", "confirm": "msg"},
+            "c": "x",
+        })
+        self.assertEqual(settings.commands["a"].group, "G")
+        self.assertIn("「a」", settings.commands["a"].confirm)
+        self.assertEqual(settings.commands["b"].confirm, "msg")
+        self.assertEqual(settings.commands["c"].confirm, "")
+        with self.assertRaises(index.ConfigError):
+            make_settings(self.tmpdir, ALLOWED_COMMANDS={"a": {"command": "x", "confirm": 1}})
+
+    def test_check_config_cli_survives_non_utf8_console(self):
+        # 英語版 Windows (cp1252) のコンソールでも日本語の出力で異常終了しない
+        import io
+        raw = {"PASSWORD_HASH": index.hash_password(TEST_PASSWORD, iterations=1000),
+               "ALLOWED_COMMANDS": {"日本語": "date"}}
+        path = self.write(raw)
+        original = sys.stdout
+        sys.stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        try:
+            self.assertEqual(index.main(["--check-config", "-c", path]), 0)
+        finally:
+            sys.stdout = original
+
     def test_invalid_commands_rejected(self):
         bad = [
             {"x": ""},

@@ -1,17 +1,28 @@
 {
     "PASSWORD_HASH": "",
     "ALLOWED_COMMANDS": {
-        "日付を表示": "date",
-        "稼働時間": "uptime",
+        "稼働状況": {
+            "command": "uptime",
+            "description": "サーバーの稼働時間と負荷を表示します"
+        },
         "ディスク使用量": {
             "command": ["df", "-h"],
-            "description": "マウントされているファイルシステムの使用量を表示します"
+            "description": "各ファイルシステムの使用量を表示します"
         },
+        "日付と時刻": "date",
         "ファイル一覧": {
             "command": "ls -la",
             "cwd": ".",
             "timeout": 10,
+            "group": "ファイル",
             "description": "SafeExec のディレクトリにあるファイルを一覧表示します"
+        },
+        "ホームディレクトリの容量": {
+            "command": ["du", "-sh", "/home"],
+            "timeout": 120,
+            "group": "ファイル",
+            "confirm": "ファイル数が多いと数分かかることがあります。実行しますか？",
+            "description": "/home 以下の合計サイズを集計します"
         }
     },
     "HOST": "127.0.0.1",

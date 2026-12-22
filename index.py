@@ -98,17 +98,23 @@ class ConfigError(Exception):
 class CommandSpec:
     """実行を許可された 1 つのコマンド定義"""
 
-    def __init__(self, label, command, shell, timeout, cwd, description):
+    def __init__(self, label, command, shell, timeout, cwd, description, group="", confirm=""):
         self.label = label
         self.command = command
         self.shell = shell
         self.timeout = timeout
         self.cwd = cwd
         self.description = description
+        self.group = group
+        # 実行前に表示する確認メッセージ (空なら確認しない)
+        self.confirm = confirm
 
     @property
     def display(self):
+        """画面に表示するコマンドライン"""
         if isinstance(self.command, list):
+            if os.name == "nt":
+                return subprocess.list2cmdline(self.command)
             return " ".join(shlex.quote(c) for c in self.command)
         return self.command
 
@@ -215,7 +221,16 @@ class Settings:
                               "ALLOWED_COMMANDS[%r].timeout" % label, 1)
             cwd = self.resolve_path(value.get("cwd"))
             description = _as_str(value.get("description", ""), "ALLOWED_COMMANDS[%r].description" % label)
-            commands[label] = CommandSpec(label, command, shell, timeout, cwd, description)
+            group = _as_str(value.get("group", ""), "ALLOWED_COMMANDS[%r].group" % label).strip()
+            confirm = value.get("confirm", False)
+            if confirm is True:
+                confirm = "「%s」を実行します。よろしいですか？" % label
+            elif confirm is False or confirm is None:
+                confirm = ""
+            elif not isinstance(confirm, str):
+                raise ConfigError("ALLOWED_COMMANDS[%r].confirm は true / false か確認メッセージの文字列で指定してください"
+                                  % label)
+            commands[label] = CommandSpec(label, command, shell, timeout, cwd, description, group, confirm)
         return commands
 
 
@@ -474,9 +489,12 @@ class CommandResult:
 
 
 def decode_output(data, encoding=""):
-    """コマンド出力をデコードする。
+    """コマンド出力をデコードし、改行コードを LF に揃える"""
+    return _decode_bytes(data, encoding).replace("\r\n", "\n")
 
-    UTF-8 として解釈できればそれを使い、だめならロケール本来のエンコーディング
+
+def _decode_bytes(data, encoding=""):
+    """UTF-8 として解釈できればそれを使い、だめならロケール本来のエンコーディング
     (Windows 日本語環境なら cp932) で置換付きデコードする。
     """
     if encoding:
@@ -645,75 +663,77 @@ def _memory_info():
         return "取得できません"
 
 
-def collect_envinfo(settings):
-    demo = settings.demo_mode
-    info = {}
+def _first_line(text):
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
 
-    def lines(d):
-        return "\n".join("%s: %s" % (k, v) for k, v in d.items())
+
+def collect_envinfo(settings):
+    """環境情報ページに表示する情報を集める"""
+    demo = settings.demo_mode
 
     try:
         ip_address = socket.gethostbyname(socket.gethostname())
     except OSError:
         ip_address = "取得できません"
-
     try:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001
         user = "取得できません"
 
-    system_info = {
-        "OS情報": lines({
-            "名前": platform.system(),
-            "バージョン": platform.version(),
-            "リリース": platform.release(),
-            "アーキテクチャ": platform.machine(),
-            "プロセッサ": platform.processor(),
-        }),
-        "ユーザー情報": lines({
-            "ユーザー名": "demo_user" if demo else user,
-            "カレントディレクトリ": "/home/demo_user/app" if demo else os.getcwd(),
-            "ホスト名": "demo-server" if demo else socket.gethostname(),
-        }),
-        "ネットワーク情報": lines({"IPアドレス": "192.168.1.100" if demo else ip_address}),
-        "時間情報": lines({
-            "現在時刻": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "タイムゾーン": str(datetime.datetime.now().astimezone().tzinfo),
-        }),
-        "ディスク情報": _disk_info(),
-        "メモリ情報": _memory_info(),
-    }
-    if demo:
-        system_info["デモモード通知"] = "※デモモード有効: ユーザー情報とネットワーク情報はダミーデータです。"
-    info["システム情報"] = system_info
+    now = datetime.datetime.now().astimezone()
+    os_name = "%s %s" % (platform.system(), platform.release())
+    system = [
+        # (項目名, 値, 等幅フォントで表示するか)
+        ("OS", os_name.strip(), False),
+        ("OS バージョン", platform.version(), False),
+        ("アーキテクチャ", platform.machine() or "-", False),
+        ("ホスト名", "demo-server" if demo else socket.gethostname(), False),
+        ("IP アドレス", "192.168.1.100" if demo else ip_address, True),
+        ("実行ユーザー", "demo_user" if demo else user, False),
+        ("作業ディレクトリ", "/home/demo_user/app" if demo else os.getcwd(), True),
+        ("現在時刻", "%s (%s)" % (now.strftime("%Y-%m-%d %H:%M:%S"), now.tzname() or ""), False),
+    ]
 
-    probes = {
-        "PHP": (["php", "--version"], "php", ["composer", "show"]),
-        "Perl": (["perl", "-v"], "perl", ["cpanm", "--info", "--installed"]),
-        "Ruby": (["ruby", "-v"], "ruby", ["gem", "list"]),
-        "Node.js": (["node", "-v"], "node", ["npm", "list", "-g", "--depth=0"]),
-    }
+    probes = [
+        ("PHP", ["php", "--version"], "php", ["composer", "show"]),
+        ("Perl", ["perl", "-v"], "perl", ["cpanm", "--info", "--installed"]),
+        ("Ruby", ["ruby", "-v"], "ruby", ["gem", "list"]),
+        ("Node.js", ["node", "-v"], "node", ["npm", "list", "-g", "--depth=0"]),
+    ]
+    runtimes = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        disk_future = pool.submit(_disk_info)
+        memory_future = pool.submit(_memory_info)
         pip_future = pool.submit(_probe_python_packages)
-        futures = {}
-        for name, (version_cmd, exe, package_cmd) in probes.items():
-            futures[name] = (pool.submit(_probe, version_cmd), pool.submit(_probe, package_cmd))
-        info["Python"] = {
-            "version": sys.version.split()[0],
-            "executable": "/usr/bin/python3" if demo else sys.executable,
-            "packages": pip_future.result() or "pip list の実行に失敗しました",
-        }
-        for name, (version_cmd, exe, package_cmd) in probes.items():
-            version_future, package_future = futures[name]
+        futures = [(name, exe, package_cmd, pool.submit(_probe, version_cmd), pool.submit(_probe, package_cmd))
+                   for name, version_cmd, exe, package_cmd in probes]
+
+        runtimes.append({
+            "name": "Python",
+            "installed": True,
+            "version": "Python " + sys.version.split()[0],
+            "path": "/usr/bin/python3" if demo else sys.executable,
+            "packages": pip_future.result(),
+            "package_tool": "pip",
+        })
+        for name, exe, package_cmd, version_future, package_future in futures:
             version = version_future.result()
-            packages = package_future.result()
-            info[name] = {
-                "version": version or "%s は見つかりません" % name,
-                "path": shutil.which(exe) or "N/A",
-                "packages": packages or "パッケージ情報を取得できません (%s がインストールされていない可能性があります)"
-                % package_cmd[0],
-            }
-    return info
+            path = shutil.which(exe)
+            runtimes.append({
+                "name": name,
+                "installed": bool(path),
+                "version": _first_line(version),
+                "path": path or "",
+                "packages": package_future.result() if path else None,
+                "package_tool": package_cmd[0],
+            })
+        disk = disk_future.result()
+        memory = memory_future.result()
+
+    return {"system": system, "disk": disk, "memory": memory, "runtimes": runtimes, "demo": demo}
 
 
 def _probe_python_packages():
@@ -728,224 +748,727 @@ def _probe_python_packages():
 # ======================================================================
 # テンプレート
 # ======================================================================
+# 画面は外部の CSS / JavaScript / フォントに依存しない (インターネットに出られない
+# サーバーでも表示が崩れず、CSP で外部ドメインを一切許可しなくて済む)。
 
 jinja_env = jinja2.Environment(autoescape=True, trim_blocks=True, lstrip_blocks=True)
+
+STYLE = """
+:root {
+  --bg: #f4f5f7; --surface: #ffffff; --surface-2: #f1f3f6; --border: #e1e4ea;
+  --text: #1b2130; --muted: #5d6878; --accent: #2457d6; --accent-hover: #1b46b5;
+  --accent-soft: #e8eefc; --on-accent: #ffffff;
+  --success: #12804a; --success-soft: #e2f4e9; --warning: #9a5800; --warning-soft: #fff2d9;
+  --danger: #c22b2b; --danger-soft: #fdeaea; --running: #2457d6; --running-soft: #e8eefc;
+  --term-bg: #10141b; --term-text: #e4e7ec; --term-muted: #8a93a3;
+  --radius: 12px; --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .07);
+  --sans: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", Meiryo, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "BIZ UDGothic", monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1116; --surface: #161a21; --surface-2: #1d222b; --border: #2a303b;
+    --text: #e5e8ed; --muted: #98a2b1; --accent: #7aa2ff; --accent-hover: #9ab8ff;
+    --accent-soft: #1c2742; --on-accent: #0b1020;
+    --success: #4fc88e; --success-soft: #12301f; --warning: #f0b45a; --warning-soft: #33270f;
+    --danger: #ff8080; --danger-soft: #3a1919; --running: #7aa2ff; --running-soft: #1c2742;
+    --term-bg: #0a0c10; --shadow: none;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-hover); }
+code, pre { font-family: var(--mono); }
+h1, h2, h3 { line-height: 1.3; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon { width: 18px; height: 18px; flex: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+
+/* ヘッダー */
+.topbar { position: sticky; top: 0; z-index: 20; background: var(--surface); border-bottom: 1px solid var(--border); }
+.topbar-inner { max-width: 1240px; margin: 0 auto; height: 56px; padding: 0 20px; display: flex; align-items: center; gap: 24px; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; color: var(--text); text-decoration: none; }
+.brand .icon { color: var(--accent); width: 22px; height: 22px; }
+.brand:hover { color: var(--text); }
+.tabs { display: flex; gap: 4px; }
+.tabs a { display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px; color: var(--muted); font-weight: 600; font-size: 14px; text-decoration: none; }
+.tabs a:hover { color: var(--text); background: var(--surface-2); }
+.tabs a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+.topbar .logout { margin-left: auto; }
+
+/* レイアウト */
+.container { max-width: 1240px; margin: 0 auto; padding: 28px 20px 8px; }
+.page-head { margin-bottom: 20px; }
+.page-head h1 { font-size: 22px; margin: 0 0 4px; }
+.page-head p { margin: 0; color: var(--muted); }
+.layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.panel-head h2 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 8px; }
+.panel-body { padding: 18px; }
+.results-panel { position: sticky; top: 76px; max-height: calc(100vh - 96px); display: flex; flex-direction: column; }
+.results-panel .panel-body { overflow-y: auto; }
+.count { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 1px 8px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-bottom: 20px; }
+.section-title { font-size: 16px; margin: 28px 0 12px; }
+.stack { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.kv code { font-size: 13.5px; }
+
+/* ボタン・入力 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid transparent; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; text-decoration: none; transition: background-color .15s, border-color .15s; }
+.btn .icon { width: 16px; height: 16px; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-hover); color: var(--on-accent); }
+.btn-ghost { background: transparent; color: var(--text); border-color: var(--border); }
+.btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+.btn-plain { background: transparent; color: var(--muted); }
+.btn-plain:hover { color: var(--text); background: var(--surface-2); }
+.btn-sm { height: 30px; padding: 0 10px; font-size: 13px; }
+.btn-block { width: 100%; height: 44px; font-size: 15px; }
+.btn:disabled { opacity: .65; cursor: progress; }
+.input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search { position: relative; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+.search .icon { position: absolute; left: 30px; top: 50%; transform: translateY(-50%); color: var(--muted); width: 16px; height: 16px; }
+.search .input { height: 38px; padding-left: 36px; }
+kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--muted); }
+
+/* バッジ・通知 */
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; line-height: 1; padding: 5px 9px; border-radius: 999px; white-space: nowrap; }
+.badge-success { color: var(--success); background: var(--success-soft); }
+.badge-warning { color: var(--warning); background: var(--warning-soft); }
+.badge-danger { color: var(--danger); background: var(--danger-soft); }
+.badge-running { color: var(--running); background: var(--running-soft); }
+.badge-neutral { color: var(--muted); background: var(--surface-2); }
+.alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 10px; border: 1px solid; margin: 0 0 16px; font-size: 14px; }
+.alert .icon { margin-top: 2px; }
+.alert-danger { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
+.alert-warning { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
+.alert-info { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2s; } }
+
+/* コマンド一覧 */
+.group-title { font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--muted); margin: 0; padding: 14px 18px 2px; }
+.cmd-list { list-style: none; margin: 0; padding: 0; }
+.cmd + .cmd { border-top: 1px solid var(--border); }
+.cmd-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 18px; margin: 0; }
+.cmd-title { font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cmd-desc { margin: 2px 0 0; font-size: 13.5px; color: var(--muted); }
+.cmd-line { display: block; margin-top: 6px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmd-line::before { content: "$ "; opacity: .6; }
+.btn-run .spinner { display: none; }
+.btn-run.is-busy .spinner { display: inline-block; }
+.btn-run.is-busy .icon { display: none; }
+.no-match { padding: 18px; margin: 0; }
+
+/* 実行結果 */
+.empty { text-align: center; color: var(--muted); padding: 48px 16px; }
+.empty .icon { width: 36px; height: 36px; opacity: .6; }
+.empty p { margin: 8px 0 0; }
+.result { --state: var(--running); border: 1px solid var(--border); border-left: 4px solid var(--state); border-radius: 10px; padding: 14px 16px; background: var(--surface); }
+.result + .result { margin-top: 14px; }
+.result[data-state="success"] { --state: var(--success); }
+.result[data-state="warning"] { --state: var(--warning); }
+.result[data-state="danger"] { --state: var(--danger); }
+.result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.result-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.result-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result-meta { display: flex; flex-wrap: wrap; gap: 4px 0; font-size: 13px; color: var(--muted); margin: 6px 0 10px; }
+.result-meta span:empty { display: none; }
+.result-meta span:not(:empty) ~ span:not(:empty)::before { content: "・"; margin: 0 4px; }
+.note { margin: 0 0 10px; font-size: 13.5px; padding: 8px 12px; border-radius: 8px; background: var(--warning-soft); color: var(--warning); }
+.result[data-state="danger"] .note { background: var(--danger-soft); color: var(--danger); }
+.terminal { margin: 0; background: var(--term-bg); color: var(--term-text); font-size: 13px; line-height: 1.55; padding: 14px 16px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; }
+.terminal.is-empty { color: var(--term-muted); font-style: italic; }
+.result:not([data-server-result]) .terminal:empty { display: none; }
+
+/* 環境情報 */
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 20px; margin: 0; }
+.kv dt { color: var(--muted); font-size: 14px; }
+.kv dd { margin: 0; word-break: break-all; }
+.runtime { padding: 14px 18px; }
+.runtime + .runtime { border-top: 1px solid var(--border); }
+.runtime-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.runtime-head h3 { font-size: 15px; margin: 0; min-width: 72px; }
+.runtime-path { font-size: 12.5px; color: var(--muted); word-break: break-all; margin-top: 2px; }
+details summary { cursor: pointer; color: var(--accent); font-size: 13.5px; font-weight: 600; margin-top: 8px; width: max-content; }
+details[open] summary { margin-bottom: 8px; }
+details .terminal { max-height: 360px; }
+
+/* ログイン */
+.auth { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; }
+.auth-card { width: 100%; max-width: 400px; padding: 32px 28px; }
+.auth-logo { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); margin-bottom: 16px; }
+.auth-logo .icon { width: 26px; height: 26px; }
+.auth h1 { font-size: 21px; margin: 0 0 4px; }
+.auth-lead { margin: 0 0 24px; color: var(--muted); font-size: 14px; }
+.field { margin-bottom: 18px; }
+.field label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+.password { position: relative; }
+.password .input { padding-right: 46px; }
+.password .toggle { position: absolute; right: 4px; top: 4px; height: 34px; width: 38px; padding: 0; }
+.auth .footer { margin-top: 24px; }
+
+/* 確認ダイアログ */
+dialog.confirm { border: 0; border-radius: 14px; padding: 0; width: min(440px, calc(100% - 32px)); background: var(--surface); color: var(--text); box-shadow: 0 20px 50px rgba(0, 0, 0, .3); }
+dialog.confirm::backdrop { background: rgba(10, 14, 20, .5); }
+dialog.confirm form { padding: 22px; margin: 0; }
+.confirm-title { display: flex; align-items: center; gap: 10px; font-size: 17px; margin: 0 0 10px; }
+.confirm-title .icon { color: var(--warning); width: 22px; height: 22px; }
+.confirm-message { margin: 0 0 12px; }
+.confirm-command { display: block; font-size: 12.5px; background: var(--surface-2); padding: 8px 10px; border-radius: 6px; word-break: break-all; color: var(--muted); }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
+.footer { text-align: center; font-size: 13px; color: var(--muted); padding: 24px 20px 32px; }
+.footer a { color: var(--muted); }
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .results-panel { position: static; max-height: none; }
+}
+@media (max-width: 560px) {
+  .topbar-inner { gap: 10px; padding: 0 12px; }
+  .brand span, .tabs .label-long, .topbar .logout span { display: none; }
+  .tabs a { padding: 7px 10px; }
+  .container { padding: 20px 12px 8px; }
+  .cmd-form { padding: 14px; }
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .kv dd { margin-bottom: 10px; }
+}
+"""
+
+ICONS = """<svg xmlns="http://www.w3.org/2000/svg" hidden>
+<defs>
+<symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></symbol>
+<symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></symbol>
+</defs>
+</svg>"""
+
+FAVICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
+           "stroke='%232457d6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath "
+           "d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'/%3E%3Cpolyline points='9 12 11 14 15 10'/%3E%3C/svg%3E")
+
+MACROS = """
+{% macro icon(name) %}<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{% endmacro %}
+{% macro result_card(r=None) %}
+<article class="result" data-state="{{ r.state if r else 'running' }}"{% if r %} data-server-result{% endif %}>
+  <div class="result-head">
+    <div class="result-title">
+      <span class="badge r-status badge-{{ r.state if r else 'running' }}">{% if r %}{{ r.status }}{% else %}<span class="spinner" aria-hidden="true"></span>実行中{% endif %}</span>
+      <strong class="r-label">{{ r.label if r else '' }}</strong>
+    </div>
+    <button type="button" class="btn btn-plain btn-sm r-copy"{% if not (r and r.output) %} hidden{% endif %}>{{ icon('copy') }}<span>コピー</span></button>
+  </div>
+  <div class="result-meta"><span class="r-exit">{{ r.exit_text if r else '' }}</span><span class="r-duration">{{ r.duration if r else '' }}</span><span class="r-time">{{ ('完了 ' ~ r.finished_at) if r else '' }}</span></div>
+  <div class="r-notes">{% if r %}{% for note in r.notes %}<p class="note">{{ note }}</p>{% endfor %}{% endif %}</div>
+  <pre class="terminal r-output{% if r and not r.output %} is-empty{% endif %}">{% if r %}{{ r.output or '（出力はありません）' }}{% endif %}</pre>
+</article>
+{% endmacro %}
+"""
+
+SCRIPT = """
+(function () {
+  'use strict';
+
+  // ---- ログイン画面: パスワードの表示切り替え ----
+  var toggle = document.getElementById('toggle-password');
+  if (toggle) {
+    toggle.addEventListener('click', function () {
+      var input = document.getElementById('password');
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+      toggle.setAttribute('aria-label', show ? 'パスワードを隠す' : 'パスワードを表示');
+      input.focus();
+    });
+  }
+
+  var results = document.getElementById('results');
+  if (!results) { return; }
+  var apiUrl = results.getAttribute('data-api');
+  var empty = document.getElementById('results-empty');
+  var clearBtn = document.getElementById('clear-results');
+  var template = document.getElementById('result-template');
+  var dialog = document.getElementById('confirm-dialog');
+  var MAX_RESULTS = 20;
+  var pendingForm = null;
+
+  function refreshEmpty() {
+    var has = results.children.length > 0;
+    empty.hidden = has;
+    clearBtn.hidden = !has;
+  }
+
+  function fill(card, v) {
+    card.setAttribute('data-state', v.state);
+    var status = card.querySelector('.r-status');
+    status.className = 'badge r-status badge-' + v.state;
+    status.textContent = v.status;
+    card.querySelector('.r-label').textContent = v.label || '';
+    card.querySelector('.r-exit').textContent = v.exit_text || '';
+    card.querySelector('.r-duration').textContent = v.duration || '';
+    card.querySelector('.r-time').textContent = v.finished_at ? '完了 ' + v.finished_at : '';
+    var notes = card.querySelector('.r-notes');
+    notes.textContent = '';
+    (v.notes || []).forEach(function (text) {
+      var p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = text;
+      notes.appendChild(p);
+    });
+    var out = card.querySelector('.r-output');
+    if (v.state === 'error-only') {
+      out.textContent = '';
+    } else {
+      out.textContent = v.output || '（出力はありません）';
+      out.classList.toggle('is-empty', !v.output);
+    }
+    card.querySelector('.r-copy').hidden = !v.output;
+  }
+
+  function failCard(card, label, message, link) {
+    fill(card, { state: 'danger', status: 'エラー', label: label, notes: [message] });
+    card.querySelector('.r-output').textContent = '';
+    card.querySelector('.r-output').classList.remove('is-empty');
+    if (link) {
+      var a = document.createElement('a');
+      a.href = link;
+      a.textContent = 'ログイン画面へ';
+      a.className = 'btn btn-primary btn-sm';
+      card.querySelector('.r-notes').appendChild(a);
+    }
+  }
+
+  function run(form) {
+    var label = form.getAttribute('data-label');
+    var button = form.querySelector('.btn-run');
+    button.disabled = true;
+    button.classList.add('is-busy');
+
+    var card = template.content.firstElementChild.cloneNode(true);
+    card.querySelector('.r-label').textContent = label;
+    results.insertBefore(card, results.firstChild);
+    while (results.children.length > MAX_RESULTS) { results.removeChild(results.lastChild); }
+    refreshEmpty();
+    if (window.matchMedia('(max-width: 960px)').matches) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      results.parentNode.scrollTop = 0;
+    }
+
+    var started = Date.now();
+    var durationEl = card.querySelector('.r-duration');
+    var timer = setInterval(function () {
+      durationEl.textContent = ((Date.now() - started) / 1000).toFixed(1) + ' 秒経過';
+    }, 100);
+
+    fetch(apiUrl, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+      body: new URLSearchParams(new FormData(form)).toString()
+    }).then(function (res) {
+      return res.json().then(function (data) { return { status: res.status, data: data }; });
+    }).then(function (r) {
+      if (r.data && r.data.result) {
+        fill(card, r.data.result);
+      } else {
+        failCard(card, label, (r.data && r.data.error) || 'エラーが発生しました (HTTP ' + r.status + ')',
+                 r.status === 401 ? r.data.login_url : null);
+      }
+    }).catch(function () {
+      failCard(card, label, 'サーバーに接続できませんでした。ネットワークの状態を確認して、もう一度お試しください。');
+    }).then(function () {
+      clearInterval(timer);
+      button.disabled = false;
+      button.classList.remove('is-busy');
+    });
+  }
+
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!form.classList || !form.classList.contains('cmd-form')) { return; }
+    event.preventDefault();
+    var message = form.getAttribute('data-confirm');
+    if (!message) { run(form); return; }
+    if (dialog && typeof dialog.showModal === 'function') {
+      pendingForm = form;
+      document.getElementById('confirm-message').textContent = message;
+      document.getElementById('confirm-command').textContent = form.getAttribute('data-command');
+      dialog.returnValue = '';
+      dialog.showModal();
+    } else if (window.confirm(message)) {
+      run(form);
+    }
+  });
+
+  if (dialog) {
+    dialog.addEventListener('close', function () {
+      if (dialog.returnValue === 'ok' && pendingForm) { run(pendingForm); }
+      pendingForm = null;
+    });
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text);
+    }
+    // HTTP (非セキュアコンテキスト) 向けの代替手段
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.className = 'sr-only';
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(area);
+      if (ok) { resolve(); } else { reject(); }
+    });
+  }
+
+  results.addEventListener('click', function (event) {
+    var button = event.target.closest('.r-copy');
+    if (!button) { return; }
+    var label = button.querySelector('span');
+    var text = button.closest('.result').querySelector('.r-output').textContent;
+    copyText(text).then(function () {
+      label.textContent = 'コピーしました';
+    }, function () {
+      label.textContent = 'コピーできません';
+    }).then(function () {
+      setTimeout(function () { label.textContent = 'コピー'; }, 2000);
+    });
+  });
+
+  clearBtn.addEventListener('click', function () {
+    results.textContent = '';
+    refreshEmpty();
+  });
+
+  // ---- コマンドの絞り込み ----
+  var filter = document.getElementById('cmd-filter');
+  if (filter) {
+    var noMatch = document.getElementById('no-match');
+    filter.addEventListener('input', function () {
+      var q = filter.value.trim().toLowerCase();
+      var visible = 0;
+      document.querySelectorAll('.cmd').forEach(function (item) {
+        var match = !q || item.getAttribute('data-filter').indexOf(q) !== -1;
+        item.hidden = !match;
+        if (match) { visible++; }
+      });
+      document.querySelectorAll('.cmd-group').forEach(function (group) {
+        group.hidden = !group.querySelector('.cmd:not([hidden])');
+      });
+      noMatch.hidden = visible > 0;
+    });
+    document.addEventListener('keydown', function (event) {
+      var tag = (event.target.tagName || '').toLowerCase();
+      if (event.key === '/' && tag !== 'input' && tag !== 'textarea' && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        filter.focus();
+      } else if (event.key === 'Escape' && event.target === filter) {
+        filter.value = '';
+        filter.dispatchEvent(new Event('input'));
+      }
+    });
+  }
+
+  refreshEmpty();
+})();
+"""
 
 BASE_TEMPLATE = """<!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="robots" content="noindex, nofollow">
-    <title>SafeExec - {{ title }}</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
-          integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"
-          integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+" crossorigin="anonymous">
-    <style>
-        body { padding-top: 2rem; padding-bottom: 2rem; background-color: #f8f9fa; }
-        .header { margin-bottom: 2rem; padding-bottom: 1rem; border-bottom: 1px solid #dee2e6; }
-        .footer { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid #dee2e6; color: #6c757d; text-align: center; }
-        .nav-link { color: #495057; font-weight: 500; }
-        .nav-link:hover { color: #0d6efd; }
-        .card { border: none; box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075); }
-        pre { white-space: pre-wrap; word-break: break-all; max-height: 70vh; overflow-y: auto; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }} - SafeExec</title>
+<link rel="icon" href="{{ favicon }}">
+<style nonce="{{ csp_nonce }}">{{ style|safe }}</style>
 </head>
 <body>
-    <div class="container">
-        <div class="header d-flex flex-wrap justify-content-between align-items-center">
-            <h1 class="h3 mb-0 text-primary"><i class="bi bi-shield-lock-fill me-2"></i>SafeExec</h1>
-            {% if authenticated %}
-            <nav class="nav align-items-center">
-                <a class="nav-link" href="{{ base }}/"><i class="bi bi-terminal me-1"></i>コマンド実行</a>
-                {% if enable_envinfo %}
-                <a class="nav-link" href="{{ base }}/envinfo"><i class="bi bi-info-circle me-1"></i>環境情報</a>
-                {% endif %}
-                <form method="post" action="{{ base }}/logout" class="d-inline">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <button type="submit" class="nav-link btn btn-link text-danger"><i class="bi bi-box-arrow-right me-1"></i>ログアウト</button>
-                </form>
-            </nav>
-            {% endif %}
-        </div>
-
-        <main>
-            <h2 class="h4 mb-4 text-secondary">{{ title }}</h2>
-            {{ content|safe }}
-        </main>
-
-        <div class="footer">
-            <p>SafeExec v{{ version }} &copy; {{ current_year }} 門王 (<a href="https://monou.jp" target="_blank" rel="noopener noreferrer" class="text-secondary">https://monou.jp</a>)
-            | <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer" class="text-secondary text-decoration-none">GNU AGPLv3</a>
-            | <a href="https://github.com/monou-jp/SafeExec-OSS" target="_blank" rel="noopener noreferrer" class="text-secondary text-decoration-none">Source</a></p>
-        </div>
-    </div>
-
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-            integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
-    <script nonce="{{ csp_nonce }}">
-    (function () {
-        var form = document.getElementById('execForm');
-        if (form) {
-            form.addEventListener('submit', function () {
-                document.getElementById('execBtn').disabled = true;
-                document.getElementById('btnText').innerText = '実行中...';
-                document.getElementById('btnSpinner').classList.remove('d-none');
-            });
-            var select = document.getElementById('command');
-            var desc = document.getElementById('commandDescription');
-            var update = function () {
-                var opt = select.options[select.selectedIndex];
-                desc.textContent = opt ? (opt.getAttribute('data-description') || '') : '';
-            };
-            select.addEventListener('change', update);
-            update();
-        }
-        var copyBtn = document.getElementById('copyBtn');
-        if (copyBtn) {
-            copyBtn.addEventListener('click', function () {
-                var content = document.getElementById('outputContent').innerText;
-                navigator.clipboard.writeText(content).then(function () {
-                    copyBtn.innerHTML = '<i class="bi bi-check2 me-1"></i>コピーしました';
-                    setTimeout(function () { copyBtn.innerHTML = '<i class="bi bi-clipboard me-1"></i>コピー'; }, 2000);
-                });
-            });
-        }
-    })();
-    </script>
+{{ icons|safe }}
+{% if layout == 'auth' %}
+<div class="auth">
+{{ content|safe }}
+<footer class="footer">SafeExec v{{ version }} ・ <a href="https://github.com/monou-jp/SafeExec-OSS" target="_blank" rel="noopener noreferrer">ソースコード</a> (AGPL-3.0)</footer>
+</div>
+{% else %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="{{ base }}/">{{ icon('shield') }}<span>SafeExec</span></a>
+    <nav class="tabs" aria-label="メインメニュー">
+      <a href="{{ base }}/"{% if active == 'commands' %} aria-current="page"{% endif %}>{{ icon('terminal') }}コマンド</a>
+      {% if enable_envinfo %}
+      <a href="{{ base }}/envinfo"{% if active == 'envinfo' %} aria-current="page"{% endif %}>{{ icon('server') }}環境情報</a>
+      {% endif %}
+    </nav>
+    <form method="post" action="{{ base }}/logout" class="logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-plain btn-sm" aria-label="ログアウト">{{ icon('logout') }}<span>ログアウト</span></button>
+    </form>
+  </div>
+</header>
+<main class="container">
+{{ content|safe }}
+</main>
+<footer class="footer">
+  SafeExec v{{ version }} ・ &copy; {{ current_year }} <a href="https://monou.jp" target="_blank" rel="noopener noreferrer">門王</a>
+  ・ <a href="https://github.com/monou-jp/SafeExec-OSS" target="_blank" rel="noopener noreferrer">ソースコード</a>
+  ・ <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
+</footer>
+{% endif %}
+<script nonce="{{ csp_nonce }}">{{ script|safe }}</script>
 </body>
 </html>
 """
 
 INDEX_TEMPLATE = """
-{% if commands %}
-<div class="card mb-4">
-    <div class="card-body">
-        <form method="post" action="{{ base }}/" class="mb-0" id="execForm">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <div class="mb-3">
-                <label for="command" class="form-label">実行するコマンドを選択:</label>
-                <select name="command" id="command" class="form-select">
-                    {% for spec in commands %}
-                    <option value="{{ spec.label }}" data-description="{{ spec.description }}"{% if spec.label == selected %} selected{% endif %}>{{ spec.label }}</option>
-                    {% endfor %}
-                </select>
-                <div class="form-text" id="commandDescription"></div>
-            </div>
-            <button type="submit" class="btn btn-primary" id="execBtn">
-                <span id="btnText">実行</span>
-                <span id="btnSpinner" class="spinner-border spinner-border-sm d-none" role="status" aria-hidden="true"></span>
-            </button>
-        </form>
-    </div>
+<div class="page-head">
+  <h1>コマンド</h1>
+  <p>実行するコマンドの「実行」を押してください。実行できるのは管理者が許可したコマンドだけです。</p>
 </div>
-{% else %}
-<div class="alert alert-warning">実行可能なコマンドが設定されていません。設定ファイルの <code>ALLOWED_COMMANDS</code> を確認してください。</div>
-{% endif %}
 
 {% if error %}
-<div class="alert alert-danger"><i class="bi bi-exclamation-triangle-fill me-2"></i>{{ error }}</div>
+<div class="alert alert-danger" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>
 {% endif %}
 
-{% if result %}
-<div class="card">
-    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <h3 class="h5 card-title mb-0">実行結果: <code>{{ selected }}</code></h3>
-        <div class="d-flex align-items-center gap-2">
-            {% if result.timed_out %}
-            <span class="badge text-bg-danger">タイムアウト</span>
-            {% elif result.returncode == 0 %}
-            <span class="badge text-bg-success">終了コード 0</span>
-            {% elif result.returncode is not none %}
-            <span class="badge text-bg-warning">終了コード {{ result.returncode }}</span>
-            {% endif %}
-            <span class="badge text-bg-light">{{ '%.2f'|format(result.duration) }} 秒</span>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="copyBtn"><i class="bi bi-clipboard me-1"></i>コピー</button>
-        </div>
+{% if not groups %}
+<div class="panel"><div class="empty">
+  {{ icon('terminal') }}
+  <p><strong>実行できるコマンドがありません</strong></p>
+  <p>設定ファイルの <code>ALLOWED_COMMANDS</code> にコマンドを追加してください。</p>
+</div></div>
+{% else %}
+<div class="layout">
+  <section class="panel" aria-labelledby="commands-heading">
+    <div class="panel-head">
+      <h2 id="commands-heading">コマンド一覧 <span class="count">{{ command_count }}</span></h2>
     </div>
-    <div class="card-body">
-        {% if result.error %}
-        <div class="alert alert-danger mb-3">コマンドを起動できませんでした: {{ result.error }}</div>
-        {% endif %}
-        {% if result.timed_out %}
-        <div class="alert alert-danger mb-3">制限時間 ({{ timeout }} 秒) を超えたため強制終了しました。</div>
-        {% endif %}
-        {% if result.truncated %}
-        <div class="alert alert-warning mb-3">出力が上限サイズを超えたため、途中で切り詰めています。</div>
-        {% endif %}
-        <pre class="bg-light p-3 rounded mb-0" id="outputContent">{% if result.output %}{{ result.output }}{% elif not result.error %}コマンドは実行されましたが、出力はありませんでした。{% endif %}</pre>
+    {% if command_count > 5 %}
+    <div class="search">
+      {{ icon('search') }}
+      <label for="cmd-filter" class="sr-only">コマンドを絞り込む</label>
+      <input type="search" id="cmd-filter" class="input" placeholder="絞り込み" autocomplete="off">
     </div>
+    {% endif %}
+    {% for group, specs in groups %}
+    <div class="cmd-group">
+      {% if group %}<h3 class="group-title">{{ group }}</h3>{% endif %}
+      <ul class="cmd-list">
+        {% for spec in specs %}
+        <li class="cmd" data-filter="{{ (spec.label ~ ' ' ~ spec.description ~ ' ' ~ spec.display ~ ' ' ~ group)|lower }}">
+          <form method="post" action="{{ base }}/" class="cmd-form" data-label="{{ spec.label }}" data-command="{{ spec.display }}"{% if spec.confirm %} data-confirm="{{ spec.confirm }}"{% endif %}>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="command" value="{{ spec.label }}">
+            <div>
+              <div class="cmd-title">{{ spec.label }}{% if spec.confirm %}<span class="badge badge-warning">要確認</span>{% endif %}</div>
+              {% if spec.description %}<p class="cmd-desc">{{ spec.description }}</p>{% endif %}
+              <code class="cmd-line" title="{{ spec.display }}">{{ spec.display }}</code>
+            </div>
+            <button type="submit" class="btn btn-primary btn-run" aria-label="{{ spec.label }} を実行">
+              {{ icon('play') }}<span class="spinner" aria-hidden="true"></span><span>実行</span>
+            </button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+    <p class="no-match muted" id="no-match" hidden>一致するコマンドはありません。</p>
+  </section>
+
+  <section class="panel results-panel" aria-labelledby="results-heading">
+    <div class="panel-head">
+      <h2 id="results-heading">実行結果</h2>
+      <button type="button" class="btn btn-plain btn-sm" id="clear-results"{% if not result %} hidden{% endif %}>{{ icon('trash') }}<span>履歴を消去</span></button>
+    </div>
+    <div class="panel-body">
+      <div id="results" data-api="{{ base }}/api/run" aria-live="polite">{% if result %}{{ result_card(result) }}{% endif %}</div>
+      <div class="empty" id="results-empty"{% if result %} hidden{% endif %}>
+        {{ icon('terminal') }}
+        <p>コマンドを実行すると、ここに結果が表示されます。</p>
+      </div>
+    </div>
+  </section>
 </div>
+
+<template id="result-template">{{ result_card() }}</template>
+
+<dialog class="confirm" id="confirm-dialog" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 class="confirm-title" id="confirm-title">{{ icon('alert') }}実行の確認</h2>
+    <p class="confirm-message" id="confirm-message"></p>
+    <code class="confirm-command" id="confirm-command"></code>
+    <div class="confirm-actions">
+      <button type="submit" value="cancel" class="btn btn-ghost" autofocus>キャンセル</button>
+      <button type="submit" value="ok" class="btn btn-primary">{{ icon('play') }}実行する</button>
+    </div>
+  </form>
+</dialog>
 {% endif %}
 """
 
 ENVINFO_TEMPLATE = """
-<div class="accordion" id="envAccordion">
-    {% for section, details in info.items() %}
-    <div class="accordion-item">
-        <h2 class="accordion-header" id="heading{{ loop.index }}">
-            <button class="accordion-button {% if not loop.first %}collapsed{% endif %}" type="button"
-                    data-bs-toggle="collapse" data-bs-target="#collapse{{ loop.index }}"
-                    aria-expanded="{% if loop.first %}true{% else %}false{% endif %}"
-                    aria-controls="collapse{{ loop.index }}">
-                {{ section }}
-            </button>
-        </h2>
-        <div id="collapse{{ loop.index }}" class="accordion-collapse collapse {% if loop.first %}show{% endif %}"
-             aria-labelledby="heading{{ loop.index }}" data-bs-parent="#envAccordion">
-            <div class="accordion-body">
-                {% for k, v in details.items() %}
-                <div class="mb-3">
-                    <h3 class="h6">{{ k }}</h3>
-                    <pre class="bg-light p-2 rounded">{{ v }}</pre>
-                </div>
-                {% endfor %}
-            </div>
-        </div>
-    </div>
-    {% endfor %}
+<div class="page-head">
+  <h1>環境情報</h1>
+  <p>SafeExec が動作しているサーバーの情報です。</p>
 </div>
+
+{% if info.demo %}
+<div class="alert alert-info">{{ icon('info') }}<div>デモモードのため、ホスト名・IP アドレス・ユーザー名などはダミーの値を表示しています。</div></div>
+{% endif %}
+
+<div class="grid-2">
+  <section class="panel" aria-labelledby="system-heading">
+    <div class="panel-head"><h2 id="system-heading">システム</h2></div>
+    <div class="panel-body">
+      <dl class="kv">
+        {% for key, value, mono in info.system %}
+        <dt>{{ key }}</dt><dd>{% if mono %}<code>{{ value }}</code>{% else %}{{ value }}{% endif %}</dd>
+        {% endfor %}
+      </dl>
+    </div>
+  </section>
+  <div class="stack">
+    <section class="panel" aria-labelledby="memory-heading">
+      <div class="panel-head"><h2 id="memory-heading">メモリ</h2></div>
+      <div class="panel-body"><pre class="terminal">{{ info.memory }}</pre></div>
+    </section>
+    <section class="panel" aria-labelledby="disk-heading">
+      <div class="panel-head"><h2 id="disk-heading">ディスク</h2></div>
+      <div class="panel-body"><pre class="terminal">{{ info.disk }}</pre></div>
+    </section>
+  </div>
+</div>
+
+<h2 class="section-title">ランタイム</h2>
+<section class="panel">
+  {% for rt in info.runtimes %}
+  <div class="runtime">
+    <div class="runtime-head">
+      <h3>{{ rt.name }}</h3>
+      {% if rt.installed %}
+      <code>{{ rt.version or 'バージョン不明' }}</code>
+      {% else %}
+      <span class="badge badge-neutral">見つかりません</span>
+      {% endif %}
+    </div>
+    {% if rt.installed %}
+    <div class="runtime-path"><code>{{ rt.path }}</code></div>
+    {% if rt.packages %}
+    <details>
+      <summary>パッケージ一覧 ({{ rt.package_tool }})</summary>
+      <pre class="terminal">{{ rt.packages }}</pre>
+    </details>
+    {% else %}
+    <div class="runtime-path">パッケージ一覧を取得できません ({{ rt.package_tool }} が見つからないか、応答がありません)</div>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
 """
 
 LOGIN_TEMPLATE = """
-<div class="row justify-content-center">
-    <div class="col-md-6">
-        <div class="card shadow-sm">
-            <div class="card-header bg-primary text-white">
-                <h3 class="h5 mb-0">ログイン</h3>
-            </div>
-            <div class="card-body">
-                <form method="post" action="{{ base }}/login">
-                    <div class="mb-3">
-                        <label for="password" class="form-label">パスワード:</label>
-                        <input type="password" class="form-control" id="password" name="password"
-                               placeholder="パスワードを入力" autocomplete="current-password" required autofocus>
-                    </div>
-                    <div class="d-grid">
-                        <button type="submit" class="btn btn-primary">ログイン</button>
-                    </div>
-                </form>
-                {% if error %}
-                <div class="alert alert-danger mt-3 mb-0">
-                    <i class="bi bi-exclamation-triangle-fill me-2"></i>{{ error }}
-                </div>
-                {% endif %}
-            </div>
-        </div>
+<main class="panel auth-card">
+  <div class="auth-logo">{{ icon('shield') }}</div>
+  <h1>SafeExec にログイン</h1>
+  <p class="auth-lead">管理者から伝えられたパスワードを入力してください。</p>
+  {% if error %}
+  <div class="alert {{ 'alert-warning' if locked else 'alert-danger' }}" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>
+  {% endif %}
+  <form method="post" action="{{ base }}/login">
+    <div class="field">
+      <label for="password">パスワード</label>
+      <div class="password">
+        <input type="password" class="input" id="password" name="password" autocomplete="current-password" required autofocus>
+        <button type="button" class="btn btn-plain toggle" id="toggle-password" aria-label="パスワードを表示" aria-pressed="false">{{ icon('eye') }}</button>
+      </div>
     </div>
-</div>
+    <button type="submit" class="btn btn-primary btn-block">ログイン</button>
+  </form>
+</main>
 """
 
 ERROR_TEMPLATE = """
-<div class="alert alert-danger">
-    <i class="bi bi-exclamation-octagon-fill me-2"></i>{{ message }}
-</div>
+<main class="panel auth-card">
+  <div class="auth-logo">{{ icon('alert') }}</div>
+  <h1>{{ heading }}</h1>
+  <p class="auth-lead">{{ message }}</p>
+  {% if link %}<a class="btn btn-primary btn-block" href="{{ link }}">{{ link_text }}</a>{% endif %}
+</main>
+"""
+
+NOT_FOUND_TEMPLATE = """
+<div class="panel"><div class="empty">
+  {{ icon('info') }}
+  <p><strong>{{ heading }}</strong></p>
+  <p>{{ message }}</p>
+</div></div>
 """
 
 
 def render_template(template_str, **kwargs):
-    return jinja_env.from_string(template_str).render(**kwargs)
+    # マクロ定義の分の空行が先頭に入らないようにする
+    return jinja_env.from_string(MACROS + template_str).render(**kwargs).lstrip()
+
+
+def result_view(spec, result, settings):
+    """実行結果を画面表示 / JSON 用の辞書にする"""
+    if result.error:
+        state, status = "danger", "起動失敗"
+    elif result.timed_out:
+        state, status = "danger", "タイムアウト"
+    elif result.returncode == 0:
+        state, status = "success", "成功"
+    else:
+        state, status = "warning", "失敗"
+    notes = []
+    if result.error:
+        notes.append("コマンドを起動できませんでした: %s" % result.error)
+    if result.timed_out:
+        notes.append("制限時間 (%d 秒) を超えたため強制終了しました。" % spec.timeout)
+    if result.truncated:
+        notes.append("出力が上限 (%s) を超えたため、途中までを表示しています。"
+                     % _format_bytes(settings.max_output_bytes))
+    exit_text = ""
+    if result.returncode is not None and not result.timed_out:
+        exit_text = "終了コード %d" % result.returncode
+    return {
+        "label": spec.label,
+        "state": state,
+        "status": status,
+        "returncode": result.returncode,
+        "exit_text": exit_text,
+        "duration": "%.2f 秒" % result.duration,
+        "finished_at": datetime.datetime.now().strftime("%H:%M:%S"),
+        "output": result.output,
+        "notes": notes,
+        "timed_out": result.timed_out,
+        "truncated": result.truncated,
+        "error": result.error,
+    }
 
 
 # ======================================================================
@@ -1010,8 +1533,7 @@ def current_session(settings):
 
 def form_value(name):
     """フォーム値を UTF-8 文字列として取得する (日本語の値も正しく扱う)"""
-    value = request.forms.getunicode(name)
-    return value if value is not None else None
+    return request.forms.getunicode(name)
 
 
 def check_csrf(settings, session_id):
@@ -1025,7 +1547,7 @@ def _new_nonce():
     return nonce
 
 
-def render_page(title, content_template, session_id=None, status=200, **kwargs):
+def render_page(title, content_template, session_id=None, status=200, layout="app", active=None, **kwargs):
     settings = current_settings()
     base = base_path()
     nonce = request.environ.get("safeexec.csp_nonce") or _new_nonce()
@@ -1036,10 +1558,15 @@ def render_page(title, content_template, session_id=None, status=200, **kwargs):
         BASE_TEMPLATE,
         title=title,
         content=content,
-        authenticated=bool(session_id),
+        layout=layout,
+        active=active,
         enable_envinfo=bool(settings and settings.enable_envinfo),
         csrf_token=csrf,
         csp_nonce=nonce,
+        style=STYLE,
+        script=SCRIPT,
+        icons=ICONS,
+        favicon=FAVICON,
         base=base,
         version=__version__,
         current_year=datetime.datetime.now().year,
@@ -1059,13 +1586,11 @@ def _before_request():
 @app.hook("after_request")
 def _security_headers():
     nonce = request.environ.get("safeexec.csp_nonce", "")
+    # 画面に必要なものはすべて HTML に埋め込んでいるため、外部ドメインは一切許可しない
     response.set_header(
         "Content-Security-Policy",
-        "default-src 'none'; "
-        "script-src 'nonce-%s' https://cdn.jsdelivr.net; "
-        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-        "font-src https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; "
-        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'" % nonce,
+        "default-src 'none'; script-src 'nonce-%s'; style-src 'nonce-%s'; img-src 'self' data:; "
+        "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" % (nonce, nonce),
     )
     response.set_header("X-Frame-Options", "DENY")
     response.set_header("X-Content-Type-Options", "nosniff")
@@ -1075,13 +1600,20 @@ def _security_headers():
         response.set_header("Strict-Transport-Security", "max-age=31536000")
 
 
+def _config_error_page():
+    get_logger().error("Request rejected because of configuration error")
+    return render_page(
+        "設定エラー", ERROR_TEMPLATE, status=503, layout="auth",
+        heading="設定エラー",
+        message="SafeExec の設定に問題があるため利用できません。管理者はサーバーのログを確認するか、"
+                "python index.py --check-config を実行して原因を確認してください。",
+    )
+
+
 def _require_settings():
     settings = current_settings()
     if settings is None:
-        get_logger().error("Request rejected because of configuration error")
-        body = render_page("設定エラー", ERROR_TEMPLATE, status=503,
-                           message="SafeExec の設定に問題があるため利用できません。"
-                                   "管理者はサーバーのログ、または `python index.py --check-config` で詳細を確認してください。")
+        body = _config_error_page()
         raise HTTPResponse(body, status=503, headers=dict(response.headerlist))
     return settings
 
@@ -1094,53 +1626,71 @@ def _require_login():
     return settings, session_id
 
 
+def execute_request(settings, session_id):
+    """フォームで指定されたコマンドを実行する。(結果, エラーメッセージ, HTTP ステータス) を返す"""
+    log = get_logger()
+    ip = client_ip(settings)
+    if not check_csrf(settings, session_id):
+        log.warning("CSRF token mismatch on command execution (IP: %s)", _clean(ip))
+        return None, "画面の有効期限が切れたか、不正なリクエストです。ページを再読み込みしてからやり直してください。", 400
+    label = form_value("command")
+    spec = settings.commands.get(label) if label is not None else None
+    if spec is None:
+        log.warning("Unauthorized command attempted: %s (IP: %s)", _clean(label), _clean(ip))
+        return None, "許可されていないコマンドです。ページを再読み込みしてください。", 400
+    log.info("Command execution requested: %s (IP: %s)", _clean(label), _clean(ip))
+    result = run_command(spec, settings.max_output_bytes, settings.output_encoding)
+    if result.error:
+        log.error("Command failed to start: %s, Error: %s", _clean(label), _clean(result.error))
+    elif result.timed_out:
+        log.warning("Command timed out after %ss: %s", spec.timeout, _clean(label))
+    else:
+        log.info("Command finished: %s (exit code %s, %.2fs)", _clean(label), result.returncode, result.duration)
+    return result_view(spec, result, settings), None, 200
+
+
+def _grouped_commands(settings):
+    groups = []
+    index_of = {}
+    for spec in settings.commands.values():
+        if spec.group not in index_of:
+            index_of[spec.group] = len(groups)
+            groups.append((spec.group, []))
+        groups[index_of[spec.group]][1].append(spec)
+    # グループ指定のないコマンドを先頭に表示する
+    groups.sort(key=lambda g: g[0] != "")
+    return groups
+
+
 @app.route("/", method=["GET", "POST"])
 def index():
     settings, session_id = _require_login()
-    log = get_logger()
-    result = None
-    error = None
-    selected = None
-    timeout = None
-
+    result = error = None
+    status = 200
     if request.method == "POST":
-        ip = client_ip(settings)
-        if not check_csrf(settings, session_id):
-            log.warning("CSRF token mismatch on command execution (IP: %s)", _clean(ip))
-            error = "フォームの有効期限が切れたか、不正なリクエストです。ページを再読み込みしてください。"
-            response.status = 400
-        else:
-            selected = form_value("command")
-            spec = settings.commands.get(selected) if selected is not None else None
-            if spec is None:
-                log.warning("Unauthorized command attempted: %s (IP: %s)", _clean(selected), _clean(ip))
-                error = "許可されていないコマンドです。"
-                response.status = 400
-                selected = None
-            else:
-                timeout = spec.timeout
-                log.info("Command execution requested: %s (IP: %s)", _clean(selected), _clean(ip))
-                result = run_command(spec, settings.max_output_bytes, settings.output_encoding)
-                if result.error:
-                    log.error("Command failed to start: %s, Error: %s", _clean(selected), _clean(result.error))
-                elif result.timed_out:
-                    log.warning("Command timed out after %ss: %s", spec.timeout, _clean(selected))
-                else:
-                    log.info("Command finished: %s (exit code %s, %.2fs)",
-                             _clean(selected), result.returncode, result.duration)
-
-    status = response.status_code
+        # JavaScript が無効な場合はフォーム送信で実行する
+        result, error, status = execute_request(settings, session_id)
     return render_page(
-        "コマンド実行",
-        INDEX_TEMPLATE,
-        session_id=session_id,
-        status=status,
-        commands=list(settings.commands.values()),
-        selected=selected,
-        result=result,
-        error=error,
-        timeout=timeout,
+        "コマンド", INDEX_TEMPLATE, session_id=session_id, status=status, active="commands",
+        groups=_grouped_commands(settings), command_count=len(settings.commands),
+        result=result, error=error,
     )
+
+
+@app.post("/api/run")
+def api_run():
+    settings = current_settings()
+    if settings is None:
+        response.status = 503
+        return {"ok": False, "error": "SafeExec の設定に問題があるため利用できません。"}
+    session_id = current_session(settings)
+    if not session_id:
+        response.status = 401
+        return {"ok": False, "error": "ログインの有効期限が切れました。もう一度ログインしてください。",
+                "login_url": base_path() + "/login"}
+    result, error, status = execute_request(settings, session_id)
+    response.status = status
+    return {"ok": error is None, "error": error, "result": result}
 
 
 @app.route("/api/version")
@@ -1152,9 +1702,11 @@ def api_version():
 def envinfo():
     settings, session_id = _require_login()
     if not settings.enable_envinfo:
-        return render_page("環境情報", ERROR_TEMPLATE, session_id=session_id, status=404,
-                           message="環境情報ページは無効化されています。")
-    return render_page("環境情報", ENVINFO_TEMPLATE, session_id=session_id, info=collect_envinfo(settings))
+        return render_page("環境情報", NOT_FOUND_TEMPLATE, session_id=session_id, status=404, active="envinfo",
+                           heading="環境情報ページは無効です",
+                           message="管理者の設定 (ENABLE_ENVINFO) により、このページは表示されません。")
+    return render_page("環境情報", ENVINFO_TEMPLATE, session_id=session_id, active="envinfo",
+                       info=collect_envinfo(settings))
 
 
 @app.route("/login", method=["GET", "POST"])
@@ -1164,12 +1716,15 @@ def login():
         redirect_to("/")
 
     error = None
+    locked = False
     if request.method == "POST":
         ip = client_ip(settings)
         throttle = _state["throttle"]
         if throttle.is_locked(ip):
             get_logger().warning("Login rejected because of too many failures (IP: %s)", _clean(ip))
-            error = "ログイン失敗が続いたため、一時的にログインを制限しています。しばらく待ってから再度お試しください。"
+            error = ("ログインの失敗が続いたため、一時的にログインを制限しています。"
+                     "%d 分ほど待ってから、もう一度お試しください。" % max(1, settings.login_lockout_seconds // 60))
+            locked = True
             response.status = 429
         elif verify_password(form_value("password"), settings):
             throttle.reset(ip)
@@ -1188,10 +1743,11 @@ def login():
             throttle.record_failure(ip)
             get_logger().warning("Failed login attempt (IP: %s)", _clean(ip))
             time.sleep(0.5)  # 総当たり攻撃の速度を落とす
-            error = "パスワードが違います"
+            error = "パスワードが違います。"
             response.status = 401
 
-    return render_page("ログイン", LOGIN_TEMPLATE, status=response.status_code, error=error)
+    return render_page("ログイン", LOGIN_TEMPLATE, status=response.status_code, layout="auth",
+                       error=error, locked=locked)
 
 
 @app.route("/logout", method=["GET", "POST"])
@@ -1260,6 +1816,15 @@ def _prompt_password():
     return first
 
 
+def _make_console_safe():
+    """日本語を表示できないコンソール (英語版 Windows の cp1252 など) でも異常終了しないようにする"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="index.py",
@@ -1275,6 +1840,7 @@ def main(argv=None):
     parser.add_argument("--check-config", action="store_true", help="設定ファイルを検証して終了する")
     parser.add_argument("--version", action="version", version="SafeExec %s" % __version__)
     args = parser.parse_args(argv)
+    _make_console_safe()
 
     if args.hash_password:
         print(hash_password(_prompt_password()))

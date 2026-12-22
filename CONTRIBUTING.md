@@ -34,6 +34,8 @@ GitHub Actions で Linux / Windows / macOS と複数の Python バージョン�
 - 機能の追加や不具合の修正には、テストを追加してください
 - 利用者に見える変更は `CHANGELOG.md` の先頭に追記してください
 - CGI でファイル 1 つを置くだけで使えるよう、本体は `index.py` の単一ファイルのまま保ち、依存パッケージ（Bottle / Jinja2）を増やさない方針です
+- 画面の CSS / JavaScript も `index.py` に内蔵しています。外部の CDN やフォントを読み込まないでください（CSP で拒否されます）。インラインの `<script>` / `<style>` には `nonce` 属性が必要です
+- JavaScript は、無効な環境でもフォーム送信でコマンドを実行できる状態を保ってください
 - Python 3.8 で動く書き方にしてください（`match` 文や `X | Y` 型表記などは使わない）
 - 画面の文言は日本語です
 

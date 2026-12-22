@@ -1,5 +1,7 @@
 # SafeExec
 
+![Command screen](docs/asset/img/ss_dashboard.png)
+
 **SafeExec** is a lightweight Python tool that lets people run **only the commands an administrator has allow-listed** from a web browser.
 It is meant for cases like "I don't want to hand out SSH access, but someone needs to restart a service, check disk usage, or run a backup."
 
@@ -8,7 +10,8 @@ The user interface and most documentation are in Japanese. This page summarizes 
 ## Features
 
 - **Allow-list only**: only commands listed in the config file can run; arbitrary input from the browser is never executed
-- **Single file**: the whole app is `index.py`; dependencies are Bottle and Jinja2
+- **Clear UI**: each command shows its description and the exact command line; commands run without a page reload, with an elapsed-time counter and a result history. Groups, search, confirmation dialogs, dark mode, and phone layouts are supported
+- **Single file**: the whole app is `index.py`; dependencies are Bottle and Jinja2. CSS and JavaScript are built in, so it works on servers without internet access
 - **Runs three ways**: built-in server, CGI (Apache, etc.), or WSGI (gunicorn, mod_wsgi)
 - **Secure defaults**: PBKDF2 password hashes, signed session cookies (HttpOnly, SameSite=Strict), CSRF tokens, login rate limiting, CSP and other security headers
 - **Execution details**: exit code, duration, timeout, output size limit, copy-to-clipboard
@@ -43,13 +46,15 @@ Open <http://127.0.0.1:8082/> and log in with the password you chose.
         "Restart nginx": {
             "command": ["sudo", "systemctl", "restart", "nginx"],
             "description": "Restarts the web server",
+            "group": "Web server",
+            "confirm": true,
             "timeout": 30
         }
     }
 }
 ```
 
-A command can be a string (run through the shell), an array (run directly, without a shell), or an object with `command`, `description`, `timeout`, `cwd`, and `shell`.
+A command can be a string (run through the shell), an array (run directly, without a shell), or an object with `command`, `description`, `timeout`, `cwd`, `shell`, `group`, and `confirm` (show a confirmation dialog before running).
 See [docs/configuration.md](docs/configuration.md) for every option. The key names in the tables there are the same in any language.
 
 ## Deployment
