@@ -11,6 +11,9 @@ permissions:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    # macOS ランナーは割り当て待ちのままキャンセルされることがあるため、全体の成否には含めない
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
