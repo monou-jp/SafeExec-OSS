@@ -1,0 +1,14 @@
+# 依存パッケージと GitHub Actions の更新を週 1 回確認し、Pull Request を作成する
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
