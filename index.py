@@ -49,7 +49,7 @@ import jinja2
 import bottle
 from bottle import Bottle, HTTPResponse, redirect, request, response
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
@@ -83,6 +83,8 @@ DEFAULT_CONFIG = {
     "TRUST_PROXY_HEADERS": False,
     "ENABLE_ENVINFO": True,
     "DEMO_MODE": False,
+    # 公開デモ用: ログイン画面に表示するパスワード (DEMO_MODE が有効なときだけ設定できる)
+    "DEMO_PASSWORD": "",
     "DEBUG": False,
 }
 
@@ -177,6 +179,12 @@ class Settings:
         self.demo_mode = _as_bool(cfg["DEMO_MODE"], "DEMO_MODE") or os.path.exists(
             os.path.join(self.config_dir, "demo.flag")
         )
+        self.demo_password = _as_str(cfg["DEMO_PASSWORD"], "DEMO_PASSWORD")
+        if self.demo_password:
+            if not self.demo_mode:
+                raise ConfigError("DEMO_PASSWORD は DEMO_MODE が有効なときだけ設定できます (ログイン画面にパスワードが表示されるため)")
+            if not verify_password(self.demo_password, self):
+                raise ConfigError("DEMO_PASSWORD がログイン用のパスワード (PASSWORD_HASH / PASSWORD) と一致しません")
         self.debug = _as_bool(cfg["DEBUG"], "DEBUG")
         self.commands = self._parse_commands(cfg["ALLOWED_COMMANDS"])
 
@@ -915,6 +923,9 @@ details .terminal { max-height: 360px; }
 .password .input { padding-right: 46px; }
 .password .toggle { position: absolute; right: 4px; top: 4px; height: 34px; width: 38px; padding: 0; }
 .auth .footer { margin-top: 24px; }
+.demo-credential { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; margin: -8px 0 20px; border: 1px dashed var(--border); border-radius: 10px; background: var(--accent-soft); }
+.demo-credential-label { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.demo-credential code { font-family: var(--mono); font-size: 15px; word-break: break-all; }
 
 /* 確認ダイアログ */
 dialog.confirm { border: 0; border-radius: 14px; padding: 0; width: min(440px, calc(100% - 32px)); background: var(--surface); color: var(--text); box-shadow: 0 20px 50px rgba(0, 0, 0, .3); }
@@ -995,6 +1006,17 @@ SCRIPT = """
       input.type = show ? 'text' : 'password';
       toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
       toggle.setAttribute('aria-label', show ? 'パスワードを隠す' : 'パスワードを表示');
+      input.focus();
+    });
+  }
+
+  // ---- ログイン画面 (デモモード): デモ用パスワードを入力欄に入れる ----
+  var fillDemo = document.getElementById('fill-demo-password');
+  if (fillDemo) {
+    fillDemo.hidden = false;
+    fillDemo.addEventListener('click', function () {
+      var input = document.getElementById('password');
+      input.value = document.getElementById('demo-password').textContent;
       input.focus();
     });
   }
@@ -1394,7 +1416,18 @@ LOGIN_TEMPLATE = """
 <main class="panel auth-card">
   <div class="auth-logo">{{ icon('shield') }}</div>
   <h1>SafeExec にログイン</h1>
+  {% if demo_password %}
+  <p class="auth-lead">これは SafeExec の公開デモです。下のパスワードでログインして、画面や動作をお試しください。</p>
+  <div class="demo-credential" role="note">
+    <div>
+      <div class="demo-credential-label">デモ用パスワード</div>
+      <code id="demo-password">{{ demo_password }}</code>
+    </div>
+    <button type="button" class="btn btn-plain" id="fill-demo-password" hidden>入力する</button>
+  </div>
+  {% else %}
   <p class="auth-lead">管理者から伝えられたパスワードを入力してください。</p>
+  {% endif %}
   {% if error %}
   <div class="alert {{ 'alert-warning' if locked else 'alert-danger' }}" role="alert">{{ icon('alert') }}<div>{{ error }}</div></div>
   {% endif %}
@@ -1507,8 +1540,33 @@ def current_settings():
 
 
 def base_path():
-    """CGI などでサブパスに配置された場合でも正しくリンクできるようにする"""
-    return request.script_name.rstrip("/")
+    """アプリケーションの設置パス (リンクやリダイレクト先の起点)
+
+    CGI などでサブパスに配置された場合でも正しくリンクできるようにする。
+    """
+    env = request.environ
+    script = env.get("SCRIPT_NAME", "").rstrip("/")
+    path_info = env.get("PATH_INFO", "")
+    # LiteSpeed などは書き換え (RewriteRule) 経由の CGI で SCRIPT_NAME に PATH_INFO を含めることがある
+    if path_info not in ("", "/") and script.endswith(path_info):
+        script = script[:-len(path_info)].rstrip("/")
+
+    # 書き換えで index.py を URL から隠している場合 (/login → /index.py/login) は、
+    # 実際に要求された URL に合わせて index.py を付けない
+    uri = env.get("REQUEST_URI")
+    if uri is not None:
+        uri_path = uri.split("?", 1)[0]
+        if path_info in ("", "/"):
+            prefix = uri_path
+        elif uri_path.endswith(path_info):
+            prefix = uri_path[:-len(path_info)]
+        else:
+            prefix = None
+        # リクエスト由来の値をそのまま使うと任意の場所へリダイレクトできてしまうため、
+        # 候補はサイトのルートか SCRIPT_NAME のどちらかに限る
+        if prefix is not None and prefix.rstrip("/") == "":
+            return ""
+    return script
 
 
 def client_ip(settings):
@@ -1747,7 +1805,8 @@ def login():
             response.status = 401
 
     return render_page("ログイン", LOGIN_TEMPLATE, status=response.status_code, layout="auth",
-                       error=error, locked=locked)
+                       error=error, locked=locked,
+                       demo_password=settings.demo_password if settings.demo_mode else "")
 
 
 @app.route("/logout", method=["GET", "POST"])
@@ -1856,6 +1915,8 @@ def main(argv=None):
             return 1
         print("OK: %s" % config_path)
         print("  認証方式      : %s" % ("PASSWORD_HASH" if settings.password_hash else "PASSWORD (平文・非推奨)"))
+        if settings.demo_mode:
+            print("  デモモード    : 有効%s" % (" (ログイン画面にパスワードを表示)" if settings.demo_password else ""))
         print("  許可コマンド  : %d 件" % len(settings.commands))
         for spec in settings.commands.values():
             print("    - %s => %s (shell=%s, timeout=%ss)" % (spec.label, spec.display, spec.shell, spec.timeout))

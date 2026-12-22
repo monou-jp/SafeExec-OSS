@@ -2,6 +2,16 @@
 
 このプロジェクトの主な変更点を記録します。バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.3.1] - 2026-12-23
+
+### 追加
+
+- 公開デモ用の設定 `DEMO_PASSWORD`。デモモードのとき、ログイン画面にデモ用パスワードを表示し、ボタンで入力欄に入れられるように
+
+### 修正
+
+- `.htaccess` の RewriteRule で `index.py` を URL から隠して CGI で動かしている場合に、リンクやフォームの送信先が `/index.py/login/login` のような誤った URL になる問題（LiteSpeed など、`SCRIPT_NAME` にパスを含めて渡すサーバーで発生）
+
 ## [1.3.0] - 2026-12-22
 
 セキュリティを中心とした大幅な改修です。**1.2 系からの更新時は設定ファイルの変更が必要です**（下の「アップグレード手順」を参照）。
@@ -101,4 +111,5 @@
 
 - 初回リリース
 
+[1.3.1]: https://github.com/monou-jp/SafeExec-OSS/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/monou-jp/SafeExec-OSS/compare/v1.2.1...v1.3.0
