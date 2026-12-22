@@ -17,7 +17,7 @@
 - ログイン失敗回数による IP 単位のロックを追加（CGI でも有効になるようファイルに記録）
 - `X-Forwarded-For` を既定で信用しないように変更（偽装によるログ改ざん・ロック回避を防止）
 - Content-Security-Policy、X-Frame-Options、X-Content-Type-Options、Referrer-Policy、Cache-Control などのセキュリティヘッダーを追加
-- CDN から読み込む Bootstrap を正式版 5.3.3 に更新し、Subresource Integrity (SRI) を付与
+- 外部 CDN からの CSS / JavaScript の読み込みをやめ、CSP で外部ドメインを一切許可しない設定に（詳細は「画面の作り直し」を参照）
 - ログに改行などの制御文字を書き込めないように（ログインジェクション対策）
 - 内蔵サーバーのデバッグモードと自動リロードを既定で無効化し、待ち受けアドレスを `127.0.0.1` に
 
