@@ -1,0 +1,22 @@
+{
+    "PASSWORD_HASH": "",
+    "ALLOWED_COMMANDS": {
+        "日付を表示": "date",
+        "稼働時間": "uptime",
+        "ディスク使用量": {
+            "command": ["df", "-h"],
+            "description": "マウントされているファイルシステムの使用量を表示します"
+        },
+        "ファイル一覧": {
+            "command": "ls -la",
+            "cwd": ".",
+            "timeout": 10,
+            "description": "SafeExec のディレクトリにあるファイルを一覧表示します"
+        }
+    },
+    "HOST": "127.0.0.1",
+    "PORT": 8082,
+    "LOG_FILE": "safeexec.log",
+    "COMMAND_TIMEOUT": 60,
+    "ENABLE_ENVINFO": true
+}

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 脆弱性の報告 (非公開)
+    url: https://github.com/monou-jp/SafeExec-OSS/security/advisories/new
+    about: セキュリティ上の問題は公開の Issue ではなくこちらから報告してください

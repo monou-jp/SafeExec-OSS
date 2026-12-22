@@ -1,0 +1,21 @@
+# SafeExec を Apache の CGI で動かすための .htaccess のサンプル
+# index.py と同じディレクトリに置いてください。詳しくは docs/deployment.md を参照。
+
+Options +ExecCGI -Indexes
+AddHandler cgi-script .py .cgi
+DirectoryIndex index.py
+
+# 設定ファイルの場所（ドキュメントルートの外に置くことを強く推奨します）
+SetEnv SAFEEXEC_CONFIG /home/user/safeexec-data/config.json
+
+# 万一ドキュメントルート内に置いた場合でも、設定・ログ・状態ファイルなどを読ませない
+<FilesMatch "(\.(json|log|tmp|md|txt|flag|bak)$|^\.)">
+    Require all denied
+</FilesMatch>
+
+# HTTP でのアクセスを HTTPS へリダイレクトする（mod_rewrite が使える場合）
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} !=on
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</IfModule>

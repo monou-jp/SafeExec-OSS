@@ -1,95 +1,116 @@
-# SafeExec - コマンド実行ツール
+# SafeExec
 
-SafeExecは、Webブラウザ経由でサーバー上の特定のコマンドを安全に実行するためのシンプルなツールです。
+[![tests](https://github.com/monou-jp/SafeExec-OSS/actions/workflows/tests.yml/badge.svg)](https://github.com/monou-jp/SafeExec-OSS/actions/workflows/tests.yml)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+
+**SafeExec** は、管理者があらかじめ許可したコマンド**だけ**を Web ブラウザから実行できる、Python 製の軽量ツールです。
+「SSH は渡したくないが、決まった操作（サービスの再起動、ログやディスク容量の確認、バックアップの実行など）だけは任せたい」という場面を想定しています。
+
+[English README](README.en.md) | [プロジェクトサイト](https://monou-jp.github.io/SafeExec-OSS/)
+
+![コマンド実行画面](docs/asset/img/ss_dashboard.png)
 
 ## 特徴
-- 許可されたコマンドのみを実行可能な制限付きインターフェース
-- 環境情報の閲覧機能
-- シンプルなパスワード認証
-- レスポンシブなWebデザイン（Bootstrap 5 & Icons）
-- 外部設定ファイル（`config.json`）による管理
-- 安全なロギング機能（エラー発生時も動作継続）
-- コマンド実行結果のコピー機能
-- 実行中のプログレス表示
 
-## 使い方
+- **ホワイトリスト方式** — 設定ファイルに書いたコマンドしか実行できません。ブラウザから任意の文字列を送っても実行されません
+- **単一ファイル** — 本体は `index.py` 1 つ。依存は Bottle と Jinja2 のみ
+- **3 つの動かし方** — 内蔵サーバー / CGI (Apache など) / WSGI (gunicorn, mod_wsgi など)
+- **安全寄りの初期設定** — ハッシュ化パスワード、署名付きセッション Cookie、CSRF 対策、ログイン試行回数制限、セキュリティヘッダー
+- **実行結果の表示** — 終了コード・実行時間を表示、タイムアウトと出力サイズ上限あり、結果のワンクリックコピー
+- **環境情報ページ** — OS・ディスク・メモリ、Python / PHP / Perl / Ruby / Node.js のバージョンを一覧表示（無効化可）
+- **ログ記録** — ログイン、コマンド実行、拒否されたリクエストをファイルに記録
 
-### インストール
-1. Python 3.7以降が必要です。
-2. 依存関係（Bottle, Jinja2）をインストールします。
-   ```bash
-   pip install bottle jinja2
-   ```
+## クイックスタート
 
-### 設定
-`config.json` を編集することで、以下の設定を変更できます：
-- `PASSWORD`: ログインパスワード
-- `ALLOWED_COMMANDS`: 実行を許可するコマンドのリスト
-- `CGI_MODE`: CGIモードの有効/無効
-- `LOG_FILE`: ログファイルの保存先
+Python 3.8 以降が必要です。
 
-### 実行方法
-アプリケーションを起動します：
 ```bash
-python index.py
-```
-起動後、ブラウザで `http://localhost:8082` にアクセスしてください。
-デフォルトのパスワードは `adminpass` です。
+git clone https://github.com/monou-jp/SafeExec-OSS.git
+cd SafeExec-OSS
+python3 -m pip install -r requirements.txt
 
-### CGIでの実行方法
-1. `config.json` の `CGI_MODE` を `true` に設定します。
-2. CGIサーバー（例：Apache）で `index.py` を実行します。
+# 1. 設定ファイルを作る
+cp config.example.json config.json
 
-## テスト方法
+# 2. パスワードのハッシュを作り、出力された文字列を config.json の "PASSWORD_HASH" に貼り付ける
+python3 index.py --hash-password
 
-標準的なテスト構成として、`tests/` ディレクトリにテストファイルを配置しています。
+# 3. 実行を許可するコマンドを config.json の "ALLOWED_COMMANDS" に書き、設定を確認する
+python3 index.py --check-config
 
-### テストの実行
-全てのテストを実行するには、以下のコマンドを使用します：
-```bash
-python -m unittest tests/test_suite.py
+# 4. 起動
+python3 index.py
 ```
 
-または、全てのテストを自動検出して実行します：
-```bash
-python -m unittest discover tests
+ブラウザで <http://127.0.0.1:8082/> を開き、手順 2 で決めたパスワードでログインします。
+
+> [!NOTE]
+> Windows では `python3` を `python` に、`cp` を `copy` に読み替えてください。
+> `config.example.json` のコマンド (`date`, `df -h` など) は Linux / macOS 向けです。Windows では `"ディレクトリ一覧": "dir"` などに書き換えてください。
+
+## 設定の例
+
+```json
+{
+    "PASSWORD_HASH": "pbkdf2_sha256$600000$....",
+    "ALLOWED_COMMANDS": {
+        "ディスク使用量": "df -h",
+        "nginx を再起動": {
+            "command": ["sudo", "systemctl", "restart", "nginx"],
+            "description": "Web サーバーを再起動します",
+            "timeout": 30
+        }
+    }
+}
 ```
 
-### 個別テストの実行
-特定の機能（例：出力表示機能）を確認する場合は、個別のスクリプトを実行できます：
+すべての設定項目は [docs/configuration.md](docs/configuration.md) を参照してください。
+
+## ドキュメント
+
+| ドキュメント | 内容 |
+| --- | --- |
+| [インストールと初期設定](docs/installation.md) | 動作環境、インストール、最初のログインまで |
+| [設定リファレンス](docs/configuration.md) | `config.json` の全項目、コマンドの書き方 |
+| [本番環境への配置](docs/deployment.md) | systemd + nginx (HTTPS)、Apache CGI、WSGI |
+| [セキュリティ](SECURITY.md) | セキュリティモデル、運用上の注意、脆弱性の報告方法 |
+| [変更履歴](CHANGELOG.md) | バージョンごとの変更点（1.2 系からのアップグレード手順を含む） |
+| [コントリビュート](CONTRIBUTING.md) | 開発環境、テストの実行方法 |
+
+## 安全に使うために
+
+SafeExec は「許可したコマンドを実行させる」ツールです。許可したコマンドそのものが危険であれば、SafeExec はそれを防げません。
+
+- 許可するコマンドは必要最小限にし、引数を含めて固定してください（ユーザー入力を受け付ける機能はありません）
+- SafeExec は専用の権限の低いユーザーで動かし、`sudo` が必要なら sudoers で対象コマンドだけを許可してください
+- インターネットから使う場合は、必ず HTTPS のリバースプロキシ（nginx など）の後ろに置いてください
+- CGI で動かす場合、`config.json` とログファイルが Web から読めないようにしてください（[docs/deployment.md](docs/deployment.md)）
+
+詳しくは [SECURITY.md](SECURITY.md) を参照してください。
+
+## テスト
+
 ```bash
-python tests/test_output.py
+python3 -m unittest discover -s tests -v
 ```
 
-## 技術的な詳細
-- **バックエンド**: Bottle (Python 用マイクロフレームワーク)
-- **テンプレート**: Jinja2
-- **フロントエンド**: Bootstrap 5
-- **出力処理**: `subprocess.run` を使用し、OSの標準エンコーディングで出力をキャプチャします。エンコーディングエラーを回避するため `errors='replace'` を使用しています。出力が空の場合はユーザーにその旨を通知する機能が備わっています。
+## ディレクトリ構成
 
-## 著作権・ライセンス
+```
+.
+├── index.py              # アプリケーション本体（単一ファイル）
+├── config.example.json   # 設定ファイルのひな形（config.json にコピーして使う）
+├── requirements.txt      # 依存パッケージ
+├── deploy/               # 本番配置用のサンプル (systemd / nginx / Apache)
+├── docs/                 # ドキュメントとプロジェクトサイト (GitHub Pages)
+└── tests/                # 自動テスト (unittest)
+```
 
-このプロジェクトの著作元は **[門王 (https://monou.jp)](https://monou.jp)** です。
+## ライセンス
 
-このプロジェクトは [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) の下で公開されています。
+Copyright (C) 2026 **[門王 (monou.jp)](https://monou.jp)**
 
-## 変更履歴
+[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) の下で公開しています。
+改変した SafeExec をネットワーク越しに利用者へ提供する場合は、その利用者に改変後のソースコードを提供する必要があります。
 
-### バージョン 1.2.1
-- **エンコーディング問題の修正**: Windows環境などでコマンド出力にマルチバイト文字が含まれる場合に `UnicodeDecodeError` が発生する問題を修正しました。`encoding='utf-8'` の指定を解除し、代わりに `errors='replace'` を採用することで、環境に合わせた柔軟なデコードが可能になりました。
-
-### バージョン 1.2.0
-- **設定の外部化**: パスワードや許可コマンドを `config.json` で管理できるように変更しました。
-- **ロギングの再実装**: Python標準の `logging` モジュールを使用し、ファイル書き込み失敗時も動作を継続する堅牢なログ機能を実装しました。
-- **UI/UXの刷新**: Bootstrap Iconsの導入、コピー機能の追加、実行中のプログレス表示（スピナー）などを実装し、使い勝手を向上させました。
-
-### バージョン 1.1.0
-- **プロジェクト構成の整理**: テストファイルを `tests/` ディレクトリに移動しました。
-- **ドキュメントの整理**: 不要な記録ファイルを削除し、情報を `README.md` に集約しました。
-
-### バージョン 1.0.1
-- **ログ機能の削除**: エラー多発のため、コマンド実行ログ機能を完全に削除しました。
-- **出力表示の改善**: コマンド実行結果が表示されない問題を修正し、UTF-8対応および出力がない場合のメッセージ追加を行いました。
-
-### バージョン 1.0.0
-- 初回リリース
+AGPL 以外のライセンスでの利用（商用ライセンス）、カスタマイズ、導入支援については [門王](https://monou.jp) までお問い合わせください。

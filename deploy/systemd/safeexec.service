@@ -1,0 +1,34 @@
+# SafeExec の systemd ユニットファイルのサンプル
+# /etc/systemd/system/safeexec.service に置いて使います。詳しくは docs/deployment.md を参照。
+
+[Unit]
+Description=SafeExec - allow-listed command runner
+After=network.target
+
+[Service]
+Type=simple
+User=safeexec
+Group=safeexec
+WorkingDirectory=/opt/safeexec
+ExecStart=/opt/safeexec/.venv/bin/python /opt/safeexec/index.py --config /etc/safeexec/config.json
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+
+# /var/lib/safeexec を作成して書き込み可能にする (LOCKOUT_FILE の保存先)
+StateDirectory=safeexec
+# LOG_FILE をファイルにする場合は LogsDirectory=safeexec を有効にし、
+# LOG_FILE を /var/log/safeexec/safeexec.log にしてください
+#LogsDirectory=safeexec
+
+# --- ハードニング ---
+# 許可したコマンドで sudo を使う場合は、次の NoNewPrivileges の行を削除してください
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# 許可したコマンドが書き込むディレクトリがあれば追加してください
+#ReadWritePaths=/var/backups/myapp
+
+[Install]
+WantedBy=multi-user.target

@@ -205,3 +205,9 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# SafeExec
+config.json
+safeexec_lockout.json
+*.tmp
+demo.flag
